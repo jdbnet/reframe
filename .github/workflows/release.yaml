@@ -1,0 +1,191 @@
+name: Release
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  APTUARY_DISTRIBUTION: stable
+  APTUARY_COMPONENT: main
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.semantic.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - id: semantic
+        uses: go-semantic-release/action@v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  test:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.version.outputs.version }}
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - name: Pin check
+        run: |
+          go_version=$(awk '/^go / { print $2; exit }' go.mod)
+          grep -q "golang:${go_version}-bookworm" Dockerfile
+          grep -q "node:26" Dockerfile
+
+      - name: Test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+          go test -tags gtk3 ./...
+          go test -tags server ./...
+
+  desktop:
+    needs: [version, test]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      WAILS_EXP_USE_WAKE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.version.outputs.version }}
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: Install wails
+        run: go install -tags gtk3 github.com/wailsapp/wails/v3/cmd/wails3@v3.1.0
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm ci --no-audit --no-fund && npm run build
+
+      - name: Build desktop
+        run: |
+          sed -i "s|internal/version.Version=0.0.0|internal/version.Version=${VERSION}|" wails.yaml
+          wails3 build
+
+      - name: Package
+        run: |
+          mkdir -p desktop-artifacts
+          cp cmd/reframe/build/bin/reframe "desktop-artifacts/reframe_${VERSION}_linux_amd64"
+          chmod +x "desktop-artifacts/reframe_${VERSION}_linux_amd64"
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.41.3
+          export ARCH=amd64
+          "$(go env GOPATH)/bin/nfpm" package --packager deb --config nfpm.yaml --target "desktop-artifacts/reframe_${VERSION}_${ARCH}.deb"
+          "$(go env GOPATH)/bin/nfpm" package --packager archlinux --config nfpm.yaml --target "desktop-artifacts/reframe-${VERSION}-1-x86_64.pkg.tar.zst"
+          tar -xOf "desktop-artifacts/reframe-${VERSION}-1-x86_64.pkg.tar.zst" .PKGINFO | grep -q '^arch = x86_64$'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-linux
+          path: desktop-artifacts/*
+          if-no-files-found: error
+
+  docker:
+    needs: [version, test]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: v${{ needs.version.outputs.version }}
+
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Pin check
+        run: |
+          go_version=$(awk '/^go / { print $2; exit }' go.mod)
+          grep -q "golang:${go_version}-bookworm" Dockerfile
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ghcr.io/jdbnet/reframe:${{ env.VERSION }}
+            ghcr.io/jdbnet/reframe:latest
+          build-args: |
+            APP_VERSION=${{ env.VERSION }}
+
+  publish:
+    needs: [version, desktop, docker]
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: desktop-linux
+          path: desktop-artifacts
+
+      - name: Attach desktop artifacts to release
+        run: |
+          gh release upload "v${VERSION}" desktop-artifacts/* --clobber
+          (cd desktop-artifacts && sha256sum *) > desktop_checksums.txt
+          gh release upload "v${VERSION}" desktop_checksums.txt --clobber
+
+      - name: Upload to Aptuary
+        env:
+          APTUARY_URL: ${{ secrets.APTUARY_URL }}
+          APTUARY_API_KEY: ${{ secrets.APTUARY_API_KEY }}
+        run: |
+          if [ -z "$APTUARY_URL" ] || [ -z "$APTUARY_API_KEY" ]; then
+            echo "Skipping Aptuary upload (APTUARY_URL and APTUARY_API_KEY secrets not set)"
+            exit 0
+          fi
+          BASE="${APTUARY_URL%/}"
+          QUERY="distribution=${APTUARY_DISTRIBUTION}&component=${APTUARY_COMPONENT}"
+          for deb in desktop-artifacts/reframe_${VERSION}_*.deb; do
+            [ -f "$deb" ] || continue
+            echo "Uploading ${deb}"
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${APTUARY_API_KEY}" \
+              -F "file=@${deb}" \
+              "${BASE}/api/v1/upload?${QUERY}"
+          done
+          for pkg in desktop-artifacts/*.pkg.tar.zst; do
+            [ -f "$pkg" ] || continue
+            echo "Uploading ${pkg}"
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer ${APTUARY_API_KEY}" \
+              -F "file=@${pkg}" \
+              "${BASE}/api/v1/upload?${QUERY}"
+          done

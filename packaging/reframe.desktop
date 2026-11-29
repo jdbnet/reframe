@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Reframe
+Comment=Convert images, audio, and video
+Exec=reframe
+Icon=reframe
+Terminal=false
+Categories=AudioVideo;Graphics;
+StartupWMClass=reframe

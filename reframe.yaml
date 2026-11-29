@@ -1,0 +1,27 @@
+# Example server config. Environment variables win over this file.
+# Desktop builds do not read it.
+
+server:
+  port: 8080
+  listen_addr: 0.0.0.0
+
+# Match the account that owns the media. PUID and PGID override these.
+puid: 1000
+pgid: 1000
+
+database:
+  driver: sqlite
+  path: /data/reframe.db
+
+encoder:
+  temp_dir: /data/tmp
+  workers: 1
+  threads: 0
+  min_free_gb: 5
+
+browse_roots:
+  - /media
+
+# auth:
+#   username: reframe
+#   password: change-me

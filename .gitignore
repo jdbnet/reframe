@@ -1,0 +1,5 @@
+node_modules/
+*.db
+/reframe
+/dist/
+cmd/reframe/build/bin/
