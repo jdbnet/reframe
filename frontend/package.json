@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@lucide/vue": "^1.7.0",
-    "@wailsio/runtime": "3.1.0",
+    "@wailsio/runtime": "3.2.0",
     "pinia": "^3.0.3",
     "vue": "^3.5.22",
     "vue-router": "^4.6.3"
