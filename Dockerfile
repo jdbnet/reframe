@@ -5,7 +5,7 @@ COPY frontend frontend
 WORKDIR /src/frontend
 RUN npm ci && npm run build
 
-FROM golang:1.27.4-bookworm AS builder
+FROM golang:1.27.5-bookworm AS builder
 WORKDIR /src
 ARG APP_VERSION=dev
 COPY go.mod go.sum ./
