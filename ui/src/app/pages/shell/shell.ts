@@ -18,6 +18,7 @@ import { Appearance } from '../../core/appearance';
 import { NAV, NAV_ICONS } from '../../core/nav';
 import { PageTitle } from '../../core/page';
 import { Session } from '../../core/session';
+import { showProgressInTab } from '../../core/tab-progress';
 import { Logo } from '../../shared/logo';
 
 @Component({
@@ -65,6 +66,7 @@ export class Shell {
   readonly initials = computed(() => this.who().slice(0, 2).toUpperCase());
 
   constructor() {
+    showProgressInTab();
     this.router.events
       .pipe(
         filter((event): event is NavigationStart | NavigationEnd => event instanceof NavigationStart || event instanceof NavigationEnd),
