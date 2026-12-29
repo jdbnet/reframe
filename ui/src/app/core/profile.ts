@@ -1,4 +1,4 @@
-import { Kind, Profile } from './types';
+import { Kind, Preset, Profile } from './types';
 
 export const KINDS: { kind: Kind; label: string; icon: string }[] = [
   { kind: 'image', label: 'Images', icon: 'lucideImage' },
@@ -8,7 +8,7 @@ export const KINDS: { kind: Kind; label: string; icon: string }[] = [
 
 export function defaultProfile(): Profile {
   return {
-    image: { enabled: false, format: 'jpeg', width: 0, height: 0, fitMode: 'fit', preserveAspect: true, quality: 90, skipMatching: false, removeLocation: false },
+    image: { enabled: false, format: 'webp', width: 0, height: 0, fitMode: 'fit', preserveAspect: true, quality: 85, skipMatching: true, removeLocation: false },
     audio: { enabled: false, codec: 'libmp3lame', bitrate: '320k', container: 'mp3', skipMatching: true, keepOriginalIfLarger: false, loudness: false, channels: 0, trimStart: '', trimEnd: '' },
     video: {
       enabled: false, videoCodec: 'libx265', audioCodec: 'copy', resolution: '', crf: '22', preset: 'medium', tune: '', profile: '',
@@ -17,6 +17,12 @@ export function defaultProfile(): Profile {
       loudness: false, trimStart: '', trimEnd: '',
     },
   };
+}
+
+/** "3 videos", "1 picture" and so on. */
+export function countOf(kind: Kind, n: number): string {
+  const [one, many] = { video: ['video', 'videos'], image: ['picture', 'pictures'], audio: ['audio file', 'audio files'] }[kind];
+  return `${n.toLocaleString('en-GB')} ${n === 1 ? one : many}`;
 }
 
 export const AUDIO_CODECS = [
@@ -42,4 +48,16 @@ const EXTENSIONS: Record<Kind, string> = {
 export function kindOf(name: string): Kind | '' {
   const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
   return KINDS.find((k) => EXTENSIONS[k.kind].split(' ').includes(ext))?.kind ?? '';
+}
+
+/** The presets that apply to each type. */
+export function recipesFor(presets: Preset[]): Record<Kind, Preset[]> {
+  const of = (kind: Kind) => presets.filter((p) => p.profile[kind].enabled);
+  return { video: of('video'), image: of('image'), audio: of('audio') };
+}
+
+/** The preset whose settings for this type are exactly the ones in use, if any. */
+export function matching(recipes: Preset[], kind: Kind, profile: Profile): Preset | undefined {
+  const current = profile[kind] as unknown as Record<string, unknown>;
+  return recipes.find((r) => Object.entries(r.profile[kind]).every(([key, value]) => key === 'enabled' || current[key] === value));
 }

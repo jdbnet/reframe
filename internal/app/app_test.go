@@ -293,6 +293,26 @@ func TestWatchFolderNewOnly(t *testing.T) {
 	}
 }
 
+func TestWatchFolderStartsOnExisting(t *testing.T) {
+	c := start(t)
+	dir := filepath.Join(c.media, "library")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(c.picture("library/already.png", 10, 10, color.Black), old, old); err != nil {
+		t.Fatal(err)
+	}
+	c.must("POST", "/folders", map[string]any{
+		"path": dir, "enabled": true, "outputMode": "directory", "outputDir": filepath.Join(c.media, "out"),
+		"profile": imageProfile("jpeg", 0),
+	}, nil)
+	// No scan was asked for.
+	if done := c.finished(1)[0]; done.Status != "success" {
+		t.Fatalf("%+v", done)
+	}
+}
+
 func TestUploadAndDownload(t *testing.T) {
 	c := start(t)
 	upload := func(name string, size int) *httptest.ResponseRecorder {

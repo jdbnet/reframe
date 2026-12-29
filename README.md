@@ -17,12 +17,17 @@ Reframe brings GoImage and GoEncode together. Pick files for a one-off conversio
 
 ## What it does
 
-- **Images**: JPEG, PNG, WebP, GIF, BMP and ICO, with resizing. Photo orientation and GIF animation are kept.
-- **Audio**: MP3, AAC, Opus, Vorbis, FLAC and WAV.
-- **Video**: H.265, H.264, AV1 or a straight remux, with a resolution cap.
-- **Watch folders** that wait for a file to stop changing before touching it.
-- **Queue controls**: pause, a daily time window, move a job to the front, cancel, run again.
+- **Images**: JPEG, PNG, WebP, HEIC, AVIF, GIF, BMP and ICO, with resizing. Photo orientation, details, colour profile and GIF animation are kept.
+- **Audio**: MP3, AAC, Opus, Vorbis, FLAC and WAV, with cover art and optional loudness levelling.
+- **Video**: H.265, H.264, AV1 or a straight remux, with a resolution cap, track picking by language, HDR handling, trimming and cropping.
+- **Graphics card encoding** with NVIDIA, Intel or AMD hardware.
+- **Target quality**: ask for a visual quality score and Reframe finds the setting that reaches it.
+- **Test encodes**: convert a short sample and compare it before committing to the whole file.
+- **Presets**, built in or saved from your own settings.
+- **Watch folders** that wait for a file to stop changing before touching it, and a **library scan** that estimates what a folder could save.
+- **Queue controls**: a lane each for video, audio and images, pause, a daily time window, move to the front, cancel and retry.
 - **A CPU limit**: choose how many cores encoding may use.
+- **Remote workers** that take jobs from another machine, and a **command line client**.
 - **History, reports and live logs**, including the ffmpeg command for each job.
 - **Uploads and downloads** in the browser.
 - **Notifications** to Gotify, ntfy, Discord or a webhook.
@@ -66,6 +71,12 @@ Put your files under `/media`, or upload them in the browser. The container runs
 
 Put it behind a reverse proxy with HTTPS before exposing it beyond your own network, and set `TRUST_PROXY=true`.
 
+### Graphics card encoding
+
+`compose.yaml` has the lines to uncomment. For Intel or AMD, pass `/dev/dri` through and add the group that owns it. For NVIDIA, install the NVIDIA Container Toolkit, set `gpus: all` and `NVIDIA_DRIVER_CAPABILITIES: compute,video,utility`. Settings lists the encoders Reframe could actually use.
+
+The container's ffmpeg has no VMAF support, so target quality there is measured with SSIM instead, which is a rougher guide.
+
 ## Desktop
 
 Debian and Ubuntu:
@@ -83,7 +94,36 @@ curl -fsSL https://pacman.jdbnet.co.uk/install/jdbnet.sh | sudo bash
 sudo pacman -S reframe
 ```
 
-The packages need ffmpeg, GTK 3 and WebKitGTK 4.1. There is no sign-in on the desktop: the app only listens on your own machine and rejects anything without the window's one-time token. Data is kept in `~/.local/share/reframe`, and converted files go to `~/Reframe` unless you choose otherwise.
+The packages need ffmpeg, GTK 3 and WebKitGTK 4.1, and libheif for HEIC and AVIF. There is no sign-in on the desktop: the app only listens on your own machine and rejects anything without the window's one-time token. Data is kept in `~/.local/share/reframe`, and converted files go to `~/Reframe` unless you choose otherwise.
+
+## Other machines and scripts
+
+Create an API key under **Settings, Other machines and scripts**. A key is shown once. There are two kinds, and each can only do its own job. Use HTTPS, as the key and your files travel over this connection.
+
+### Remote workers
+
+A worker fetches a file, converts it and sends it back, so a faster machine can help a small server. It needs ffmpeg and the server build of `reframe` (the container image, or `make build`), but no access to the server's files or database. The desktop app does not take these commands.
+
+```bash
+export REFRAME_WORKER_KEY=rfm_...
+reframe worker --server https://reframe.example.com
+```
+
+`--kinds video` limits what it takes and `--cores 8` limits the CPU it uses. `FFMPEG_PATH` and `TEMP_DIR` are honoured. A worker takes one job at a time. If it stops part way, the job is queued again after about two minutes. To leave all work to workers, set the server's "files at once" numbers to 0.
+
+In Docker, run the same image with `worker --server https://reframe.example.com` as the command, and disable the health check, as a worker serves no web page.
+
+### Command line
+
+```bash
+export REFRAME_API_KEY=rfm_...
+reframe status  --server https://reframe.example.com
+reframe presets --server https://reframe.example.com
+reframe queue   --server https://reframe.example.com --output /media/converted /media/film.mkv
+reframe queue   --server https://reframe.example.com --output /media/converted --upload clip.mov
+```
+
+Flags come before file names. Without `--upload`, files are paths on the server. `--preset` picks a preset by name or ID (see `reframe presets`) and can be repeated to combine types. Without it the suggested preset for each type applies.
 
 ## Configuration
 

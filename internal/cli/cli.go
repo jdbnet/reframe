@@ -127,16 +127,20 @@ func Run(ctx context.Context, command string, args []string, out io.Writer) erro
 	return queueFiles(ctx, api, out, presets, *output, *upload, flags.Args())
 }
 
-// defaults are the settings the web page starts with, for every type.
+// defaults are the settings the web page starts with: the suggested preset for every type.
 func defaults() model.Sections {
-	return model.Sections{
-		Image: model.ImageSection{Enabled: true, Format: "jpeg", FitMode: "fit", PreserveAspect: true, Quality: 90},
-		Audio: model.AudioSection{Enabled: true, Codec: "libmp3lame", Bitrate: "320k", Container: "mp3", SkipMatching: true},
-		Video: model.VideoSection{
-			Enabled: true, VideoCodec: "libx265", AudioCodec: "copy", CRF: "22", Preset: "medium",
-			Container: "mkv", KeepExtraStreams: true, SkipMatching: true,
-		},
+	var s model.Sections
+	for _, p := range settings.BuiltInPresets() {
+		switch {
+		case p.Profile.Video.Enabled && !s.Video.Enabled:
+			s.Video = p.Profile.Video
+		case p.Profile.Image.Enabled && !s.Image.Enabled:
+			s.Image = p.Profile.Image
+		case p.Profile.Audio.Enabled && !s.Audio.Enabled:
+			s.Audio = p.Profile.Audio
+		}
 	}
+	return s
 }
 
 // profile combines the named presets, each bringing the types it switches on.

@@ -396,6 +396,9 @@ func (s *Server) saveFolder(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.d.Watcher.Reload()
+	if r.Method == http.MethodPost && !in.NewOnly && folder.Enabled {
+		s.d.Watcher.ScanSoon(folder.ID)
+	}
 	writeJSON(w, http.StatusOK, folder)
 }
 

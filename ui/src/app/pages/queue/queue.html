@@ -95,7 +95,10 @@
 
   @if (!s.jobs.length) {
     <app-empty icon="lucideListVideo" title="Nothing queued" description="Choose files to convert, or add a watch folder.">
-      <a hlmBtn routerLink="/convert">Convert files</a>
+      <div class="flex flex-wrap justify-center gap-2">
+        <a hlmBtn routerLink="/convert">Convert files</a>
+        <a hlmBtn variant="outline" routerLink="/folders/new">Watch a folder</a>
+      </div>
     </app-empty>
   }
 

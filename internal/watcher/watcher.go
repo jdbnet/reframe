@@ -48,6 +48,7 @@ type Manager struct {
 	reload  chan struct{}
 	stop    chan struct{}
 	done    chan struct{}
+	scans   sync.WaitGroup
 }
 
 func New(j jobs.Service, r runner.Runner, queued func()) (*Manager, error) {
@@ -101,6 +102,7 @@ func (m *Manager) Start() {
 func (m *Manager) Stop() {
 	close(m.stop)
 	<-m.done
+	m.scans.Wait()
 	_ = m.watcher.Close()
 }
 
@@ -281,6 +283,18 @@ func (m *Manager) ingest(path string, info fs.FileInfo, force bool) bool {
 	}
 	remember()
 	return true
+}
+
+// ScanSoon looks through a folder in the background, so a new one does not wait for files that
+// have not changed in a long while.
+func (m *Manager) ScanSoon(id int64) {
+	m.scans.Add(1)
+	go func() {
+		defer m.scans.Done()
+		if _, _, err := m.Scan(id, false); err != nil {
+			slog.Warn("scanning a new watch folder", "err", err)
+		}
+	}()
 }
 
 // Baseline remembers what a new folder already holds, so only later arrivals are converted.

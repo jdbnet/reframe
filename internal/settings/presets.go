@@ -13,10 +13,11 @@ import (
 // Preset is a named set of conversion settings. Only the types it switches on are applied, so
 // presets for different types can be combined.
 type Preset struct {
-	ID      string         `json:"id"`
-	Name    string         `json:"name"`
-	BuiltIn bool           `json:"builtIn"`
-	Profile model.Sections `json:"profile"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Description string         `json:"description,omitempty"`
+	BuiltIn     bool           `json:"builtIn"`
+	Profile     model.Sections `json:"profile"`
 }
 
 // maxPresets keeps the saved list inside one settings value on MariaDB.
@@ -29,19 +30,51 @@ func videoPreset(codec, resolution, crf, speed, container, audio string) model.S
 	}}
 }
 
-// BuiltInPresets ship with Reframe and cannot be changed.
+func imagePreset(format string, size, quality int, removeLocation bool) model.Sections {
+	return model.Sections{Image: model.ImageSection{
+		Enabled: true, Format: format, Width: size, Height: size, FitMode: "fit", PreserveAspect: true,
+		Quality: quality, SkipMatching: size == 0, RemoveLocation: removeLocation,
+	}}
+}
+
+func audioPreset(codec, container, bitrate string) model.Sections {
+	return model.Sections{Audio: model.AudioSection{
+		Enabled: true, Codec: codec, Container: container, Bitrate: bitrate, SkipMatching: true,
+	}}
+}
+
+// BuiltInPresets ship with Reframe and cannot be changed. The first of each type is the one the
+// web app suggests.
 func BuiltInPresets() []Preset {
 	list := []Preset{
-		{ID: "archive", Name: "Video: archive (H.265, high quality)", Profile: videoPreset("libx265", "", "20", "slow", "mkv", "copy")},
-		{ID: "web", Name: "Video: web (H.264 MP4, 1080p)", Profile: videoPreset("libx264", "1080p", "21", "medium", "mp4", "aac")},
-		{ID: "phone", Name: "Video: phone (H.265 MP4, 720p)", Profile: videoPreset("libx265", "720p", "24", "medium", "mp4", "aac")},
-		{ID: "small", Name: "Video: smallest (AV1)", Profile: videoPreset("libsvtav1", "", "35", "6", "mkv", "copy")},
-		{ID: "web-images", Name: "Images: web (WebP, up to 1920px)", Profile: model.Sections{Image: model.ImageSection{
-			Enabled: true, Format: "webp", Width: 1920, Height: 1920, FitMode: "fit", PreserveAspect: true, Quality: 82, RemoveLocation: true,
-		}}},
-		{ID: "music", Name: "Audio: phone music (AAC 192k)", Profile: model.Sections{Audio: model.AudioSection{
-			Enabled: true, Codec: "aac", Container: "m4a", Bitrate: "192k", SkipMatching: true,
-		}}},
+		{ID: "space", Name: "Save space", Description: "H.265 in MKV. Much smaller and looks the same to most people.",
+			Profile: videoPreset("libx265", "", "22", "medium", "mkv", "copy")},
+		{ID: "archive", Name: "Best quality", Description: "H.265 at a higher quality. Slower, for films worth keeping.",
+			Profile: videoPreset("libx265", "", "20", "slow", "mkv", "copy")},
+		{ID: "web", Name: "Plays anywhere", Description: "H.264 MP4 up to 1080p, for browsers, TVs and old devices.",
+			Profile: videoPreset("libx264", "1080p", "21", "medium", "mp4", "aac")},
+		{ID: "phone", Name: "Phone sized", Description: "H.265 MP4 up to 720p.",
+			Profile: videoPreset("libx265", "720p", "24", "medium", "mp4", "aac")},
+		{ID: "small", Name: "Smallest video", Description: "AV1. The smallest files, but slow to make.",
+			Profile: videoPreset("libsvtav1", "", "35", "6", "mkv", "copy")},
+
+		{ID: "webp", Name: "Smaller pictures", Description: "WebP at full size. Usually less than half the space.",
+			Profile: imagePreset("webp", 0, 85, false)},
+		{ID: "web-images", Name: "Ready for the web", Description: "WebP up to 1920 pixels, with the location removed.",
+			Profile: imagePreset("webp", 1920, 82, true)},
+		{ID: "jpeg", Name: "JPEG everywhere", Description: "JPEG at full size, which everything can open.",
+			Profile: imagePreset("jpeg", 0, 90, false)},
+		{ID: "avif", Name: "Smallest pictures", Description: "AVIF. Smaller still, but older software cannot open it.",
+			Profile: imagePreset("avif", 0, 70, false)},
+
+		{ID: "mp3", Name: "MP3", Description: "320k, which plays on anything.",
+			Profile: audioPreset("libmp3lame", "mp3", "320k")},
+		{ID: "music", Name: "Phone music", Description: "AAC 192k. Good sound in less space.",
+			Profile: audioPreset("aac", "m4a", "192k")},
+		{ID: "opus", Name: "Small audio", Description: "Opus 128k, for speech and large libraries.",
+			Profile: audioPreset("libopus", "opus", "128k")},
+		{ID: "flac", Name: "Lossless", Description: "FLAC. No quality is lost.",
+			Profile: audioPreset("flac", "flac", "")},
 	}
 	for i := range list {
 		list[i].BuiltIn = true

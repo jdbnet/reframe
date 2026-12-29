@@ -15,7 +15,7 @@ import { attempt } from '../../shared/attempt';
 import { Confirm } from '../../shared/confirm';
 import { EmptyState } from '../../shared/empty-state';
 import { OutputFields } from '../../shared/output-fields';
-import { ProfileForm } from '../../shared/profile-form';
+import { RecipePicker } from '../../shared/recipe-picker';
 import { ScanDialog } from '../../shared/scan-dialog';
 import { TestDialog } from '../../shared/test-dialog';
 
@@ -28,7 +28,7 @@ type Holds = Kind | 'any' | '';
 
 @Component({
   selector: 'app-convert',
-  imports: [Confirm, EmptyState, NgIcon, OutputFields, ProfileForm, ScanDialog, TestDialog, HlmButtonImports, HlmCheckboxImports, HlmProgressImports, HlmSkeletonImports],
+  imports: [Confirm, EmptyState, NgIcon, OutputFields, RecipePicker, ScanDialog, TestDialog, HlmButtonImports, HlmCheckboxImports, HlmProgressImports, HlmSkeletonImports],
   providers: [provideIcons({ lucideCornerLeftUp, lucideDownload, lucideFile, lucideFilm, lucideFolder, lucideImage, lucideMusic, lucideTrash2, lucideUpload })],
   templateUrl: './convert.html',
 })

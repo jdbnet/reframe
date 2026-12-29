@@ -102,7 +102,7 @@
   </section>
 
   <div class="flex min-w-0 flex-col gap-4">
-    <app-profile-form [(profile)]="profile" [kinds]="offered()" prefix="c" />
+    <app-recipe-picker [(profile)]="profile" [kinds]="offered()" [compact]="true" prefix="c" />
     <div class="bg-card flex flex-col gap-3 rounded-lg border p-4">
       <app-output-fields [(mode)]="mode" [(dir)]="dir" prefix="c" />
     </div>

@@ -256,7 +256,7 @@ func TestCommandLineClient(t *testing.T) {
 		t.Fatal(got)
 	}
 	out := filepath.Join(c.media, "out")
-	run("queue", "--output", out, "--upload", "--preset", "Images: web (WebP, up to 1920px)", local)
+	run("queue", "--output", out, "--upload", "--preset", "Ready for the web", local)
 	if got := run("status"); !strings.Contains(got, "1 waiting") || !strings.Contains(got, "holiday.png") {
 		t.Fatal(got)
 	}

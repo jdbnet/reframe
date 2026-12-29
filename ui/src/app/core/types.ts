@@ -101,6 +101,8 @@ export interface ScanReport {
   estimate: number;
   truncated: boolean;
   groups: { kind: Kind; label: string; files: number; size: number }[];
+  /** The largest file of each type that would be converted. */
+  samples: Partial<Record<Kind, string>>;
 }
 
 export interface ApiKey {
@@ -114,6 +116,7 @@ export interface ApiKey {
 export interface Preset {
   id: string;
   name: string;
+  description?: string;
   builtIn: boolean;
   profile: Profile;
 }
@@ -202,6 +205,7 @@ export interface Folder {
 
 export interface FolderInput extends Omit<Folder, 'id'> {
   confirmOverwrite: boolean;
+  newOnly?: boolean;
 }
 
 export interface Root {

@@ -2,19 +2,22 @@ import { Component, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideFolderSync, lucidePencil, lucidePlus, lucideScanSearch, lucideTrash2 } from '@ng-icons/lucide';
+import { HlmBadgeImports } from '@spartan-ng/helm/badge';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmSkeletonImports } from '@spartan-ng/helm/skeleton';
 import { HlmSwitchImports } from '@spartan-ng/helm/switch';
 import { toast } from '@spartan-ng/brain/sonner';
 import { Api, Folder, errorMessage } from '../../core/api';
-import { KINDS } from '../../core/profile';
+import { KINDS, matching, recipesFor } from '../../core/profile';
+import { Preset } from '../../core/types';
+import { baseName } from '../../core/format';
 import { attempt } from '../../shared/attempt';
 import { Confirm } from '../../shared/confirm';
 import { EmptyState } from '../../shared/empty-state';
 
 @Component({
   selector: 'app-folders',
-  imports: [Confirm, EmptyState, NgIcon, RouterLink, HlmButtonImports, HlmSkeletonImports, HlmSwitchImports],
+  imports: [Confirm, EmptyState, NgIcon, RouterLink, HlmBadgeImports, HlmButtonImports, HlmSkeletonImports, HlmSwitchImports],
   providers: [provideIcons({ lucideFolderSync, lucidePencil, lucidePlus, lucideScanSearch, lucideTrash2 })],
   host: { class: 'flex flex-col gap-4' },
   template: `
@@ -32,8 +35,15 @@ import { EmptyState } from '../../shared/empty-state';
             <li class="bg-card flex flex-wrap items-center gap-3 rounded-lg border p-3">
               <hlm-switch [checked]="folder.enabled" (checkedChange)="enable(folder, $event)" [aria-label]="'Watch ' + folder.path" />
               <div class="min-w-0 flex-1 basis-52">
-                <p class="truncate font-mono text-sm" [title]="folder.path">{{ folder.path }}</p>
-                <p class="text-muted-foreground truncate text-xs">{{ summary(folder) }}</p>
+                <p class="flex items-center gap-2 text-sm font-medium">
+                  <span class="truncate">{{ name(folder.path) }}</span>
+                  @if (!folder.enabled) {
+                    <span hlmBadge variant="secondary">Paused</span>
+                  }
+                </p>
+                <p class="text-muted-foreground truncate font-mono text-xs" [title]="folder.path">{{ folder.path }}</p>
+                <p class="mt-1 text-xs">{{ choices(folder) }}</p>
+                <p class="text-muted-foreground truncate text-xs" [title]="folder.outputDir">{{ target(folder) }}</p>
               </div>
               <div class="ms-auto flex items-center gap-1">
                 <button hlmBtn variant="ghost" size="sm" type="button" [disabled]="!folder.enabled || scanning() === folder.id" (click)="scan(folder)">
@@ -61,12 +71,18 @@ export class Folders {
 
   readonly folders = signal<Folder[] | null>(null);
   readonly error = signal('');
+  readonly presets = signal<Preset[]>([]);
   readonly scanning = signal(0);
   readonly removing = signal(false);
   readonly doomed = signal<Folder | null>(null);
 
   constructor() {
     void this.load();
+    // Only names the choices in each summary, so failing is harmless.
+    this.api.presets().then(
+      (list) => this.presets.set(list),
+      () => undefined,
+    );
   }
 
   async load(): Promise<void> {
@@ -78,10 +94,17 @@ export class Folders {
     }
   }
 
-  summary(folder: Folder): string {
-    const kinds = KINDS.filter((k) => folder.profile[k.kind].enabled).map((k) => k.label);
-    const target = folder.outputMode === 'overwrite' ? 'replaces the originals' : `saves to ${folder.outputDir}`;
-    return `${kinds.join(', ')}, ${target}`;
+  readonly name = baseName;
+
+  choices(folder: Folder): string {
+    const recipes = recipesFor(this.presets());
+    return KINDS.filter((k) => folder.profile[k.kind].enabled)
+      .map((k) => `${k.label}: ${matching(recipes[k.kind], k.kind, folder.profile)?.name ?? 'own settings'}`)
+      .join(' · ');
+  }
+
+  target(folder: Folder): string {
+    return folder.outputMode === 'overwrite' ? 'Replaces the originals' : `Saves to ${folder.outputDir}`;
   }
 
   async enable(folder: Folder, enabled: boolean): Promise<void> {
