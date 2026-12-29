@@ -6,9 +6,10 @@ package notify
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -35,18 +36,15 @@ type Event struct {
 
 type Options struct {
 	Events      []string `json:"events"`
-	WebhookURL  string   `json:"webhook_url"`
-	NtfyURL     string   `json:"ntfy_url"`
-	NtfyToken   string   `json:"ntfy_token"`
-	DiscordURL  string   `json:"discord_webhook_url"`
-	GotifyURL   string   `json:"gotify_url"`
-	GotifyToken string   `json:"gotify_token"`
+	WebhookURL  string   `json:"webhookUrl"`
+	NtfyURL     string   `json:"ntfyUrl"`
+	NtfyToken   string   `json:"ntfyToken"`
+	DiscordURL  string   `json:"discordUrl"`
+	GotifyURL   string   `json:"gotifyUrl"`
+	GotifyToken string   `json:"gotifyToken"`
 }
 
 func (o Options) Wants(kind string) bool {
-	if len(o.Events) == 0 {
-		return kind == KindSuccess || kind == KindSkip || kind == KindFailed
-	}
 	for _, e := range o.Events {
 		if strings.EqualFold(strings.TrimSpace(e), kind) {
 			return true
@@ -190,7 +188,20 @@ func DiscordBody(e Event, now time.Time) ([]byte, error) {
 	})
 }
 
-var httpClient = &http.Client{Timeout: 10 * time.Second}
+// Redirects are not followed, so a token cannot be carried to another host.
+var httpClient = &http.Client{
+	Timeout:       10 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+}
+
+// redact drops the address, which often carries a secret, from transport errors.
+func redact(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}
 
 func Send(opt Options, e Event) {
 	if !opt.Wants(e.Kind) {
@@ -223,7 +234,7 @@ func Send(opt Options, e Event) {
 	for _, j := range jobs {
 		go func(j dest) {
 			if err := j.fn(); err != nil {
-				log.Printf("notify %s: %v", j.name, err)
+				slog.Warn("notification failed", "to", j.name, "err", redact(err))
 			}
 		}(j)
 	}
@@ -278,9 +289,6 @@ func postGotify(opt Options, e Event) error {
 		return err
 	}
 	u := strings.TrimRight(opt.GotifyURL, "/") + "/message"
-	if opt.GotifyToken != "" {
-		u += "?token=" + url.QueryEscape(opt.GotifyToken)
-	}
 	h := map[string]string{}
 	if opt.GotifyToken != "" {
 		h["X-Gotify-Key"] = opt.GotifyToken

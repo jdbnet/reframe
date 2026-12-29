@@ -1,0 +1,70 @@
+@if (error()) {
+  <p class="text-danger text-sm" role="alert">{{ error() }}</p>
+}
+
+@if (state(); as s) {
+  <section class="flex flex-wrap items-end gap-3" aria-label="Queue controls">
+    <p class="min-w-0 flex-1 basis-48 self-center text-sm font-medium" role="status">{{ statusText() }}</p>
+    <form class="flex flex-wrap items-end gap-2" (submit)="$event.preventDefault(); saveWindow()">
+      <label class="text-muted-foreground grid gap-1 text-xs">
+        Run from
+        <input hlmInput type="time" [value]="start()" (input)="start.set(value($event))" />
+      </label>
+      <label class="text-muted-foreground grid gap-1 text-xs">
+        Until
+        <input hlmInput type="time" [value]="end()" (input)="end.set(value($event))" />
+      </label>
+      @if (windowChanged()) {
+        <button hlmBtn variant="outline" type="submit" [disabled]="saving()">Save schedule</button>
+      }
+    </form>
+    <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="togglePause()">
+      <ng-icon [name]="s.queue.paused ? 'lucidePlay' : 'lucidePause'" aria-hidden="true" />
+      {{ s.queue.paused ? 'Resume' : 'Pause' }}
+    </button>
+    @if (s.pending) {
+      <button hlmBtn variant="ghost" type="button" (click)="clearing.set(true)">Clear waiting</button>
+    }
+  </section>
+
+  @if (s.jobs.length) {
+    <ul class="flex flex-col gap-2" aria-label="Queued jobs">
+      @for (job of s.jobs; track job.id) {
+        <li>
+          <app-job-row [job]="job">
+            @if (job.status === 'pending') {
+              <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Move to the front" title="Move to the front" (click)="bump(job)"><ng-icon name="lucideArrowUpToLine" /></button>
+            }
+            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Cancel" title="Cancel" (click)="cancel(job)"><ng-icon name="lucideX" /></button>
+          </app-job-row>
+        </li>
+      }
+    </ul>
+    @if (s.pending + s.processing > s.jobs.length) {
+      <p class="text-muted-foreground text-xs">Showing the first {{ s.jobs.length }} jobs.</p>
+    }
+  } @else {
+    <app-empty icon="lucideListVideo" title="Nothing queued" description="Choose files to convert, or add a watch folder.">
+      <a hlmBtn routerLink="/convert">Convert files</a>
+    </app-empty>
+  }
+
+  @if (recent().length) {
+    <section class="flex flex-col gap-2">
+      <div class="flex items-center justify-between">
+        <h2 class="text-sm font-semibold">Recently finished</h2>
+        <a hlmBtn variant="link" size="sm" routerLink="/history">All history</a>
+      </div>
+      @for (job of recent(); track job.id) {
+        <app-job-row [job]="job">
+          <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Run again" title="Run again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
+        </app-job-row>
+      }
+    </section>
+  }
+} @else if (!error()) {
+  <hlm-skeleton class="h-10 w-full" />
+  <hlm-skeleton class="h-24 w-full" />
+}
+
+<app-confirm [(open)]="clearing" title="Clear waiting jobs?" description="Jobs that are already running carry on. Your files are not touched." action="Clear" (confirmed)="clear()" />

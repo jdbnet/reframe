@@ -38,8 +38,8 @@ func IgnoredName(path string) bool {
 }
 
 // Kind classifies a file as image, audio, video, or empty.
-// Image magic wins. Then the extension. Then ffprobe when probe is true.
-func Kind(path string, probe bool) string {
+// Image magic wins. Then the extension. Then ffprobe, when one is given.
+func Kind(path, ffprobe string) string {
 	if format, err := image.SniffFormat(path); err == nil && format != "" {
 		return model.KindImage
 	}
@@ -50,20 +50,31 @@ func Kind(path string, probe bool) string {
 	if _, ok := audioExt[ext]; ok {
 		return model.KindAudio
 	}
-	if !probe {
+	if ffprobe == "" {
 		return ""
 	}
-	if hasStream(path, "v:0") {
+	if hasStream(ffprobe, path, "v:0") {
 		return model.KindVideo
 	}
-	if hasStream(path, "a:0") {
+	if hasStream(ffprobe, path, "a:0") {
 		return model.KindAudio
 	}
 	return ""
 }
 
-func hasStream(path, stream string) bool {
-	cmd := exec.Command("ffprobe", "-v", "error", "-select_streams", stream, "-show_entries", "stream=index", "-of", "csv=p=0", path)
+func hasStream(ffprobe, path, stream string) bool {
+	cmd := exec.Command(ffprobe, "-v", "error", "-protocol_whitelist", "file,crypto,data", "-select_streams", stream, "-show_entries", "stream=index", "-of", "csv=p=0", path)
 	out, err := cmd.Output()
 	return err == nil && strings.TrimSpace(string(out)) != ""
+}
+
+// MediaName reports whether the file is named like something Reframe can convert.
+func MediaName(path string) bool {
+	ext := strings.ToLower(filepath.Ext(path))
+	if _, ok := image.ParseFormat(ext); ok {
+		return true
+	}
+	_, video := videoExt[ext]
+	_, audio := audioExt[ext]
+	return video || audio
 }

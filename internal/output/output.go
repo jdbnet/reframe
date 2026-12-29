@@ -1,11 +1,14 @@
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package output puts finished files in place without destroying anything by accident.
 package output
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -13,85 +16,93 @@ import (
 	"github.com/jdbnet/reframe/internal/model"
 )
 
-// Destination builds the final path. Directory mode keeps the path relative to root.
+// Destination builds the intended path. Directory mode keeps the path relative to root.
 func Destination(source, root, outputDir, mode, newExt string) (string, error) {
 	source = filepath.Clean(source)
 	base := filepath.Base(source)
 	if newExt != "" {
-		if !strings.HasPrefix(newExt, ".") {
-			newExt = "." + newExt
-		}
 		base = strings.TrimSuffix(base, filepath.Ext(base)) + newExt
 	}
-	if mode == model.ModeOverwrite || outputDir == "" {
+	if mode == model.ModeOverwrite {
 		return filepath.Join(filepath.Dir(source), base), nil
 	}
-	rel := base
+	if outputDir == "" {
+		return "", errors.New("choose an output folder")
+	}
 	if root != "" {
-		r, err := filepath.Rel(filepath.Clean(root), source)
-		if err == nil && r != "." && !strings.HasPrefix(r, "..") {
-			dir := filepath.Dir(r)
-			if dir == "." {
-				rel = base
-			} else {
-				rel = filepath.Join(dir, base)
-			}
+		if rel, err := filepath.Rel(filepath.Clean(root), source); err == nil && !strings.HasPrefix(rel, "..") {
+			return filepath.Join(outputDir, filepath.Dir(rel), base), nil
 		}
 	}
-	return filepath.Join(outputDir, rel), nil
+	return filepath.Join(outputDir, base), nil
 }
 
-// Publish moves a finished temp file into place.
-// Overwrite with a different path removes the original after the new file is in place.
-func Publish(tempPath, dest, source, mode string) error {
-	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
-		return err
+// Publish moves a finished temp file into place and returns where it ended up.
+//
+// The file is staged next to its destination first, so a crash or a full disk never leaves a
+// half-written file under a real name. The only file ever replaced is the source in overwrite
+// mode; any other clash gets a numbered name.
+func Publish(temp, dest, source, mode string) (string, error) {
+	dir := filepath.Dir(dest)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", err
 	}
-	if err := os.Rename(tempPath, dest); err != nil {
-		if err := copyFile(tempPath, dest); err != nil {
-			return err
-		}
-		_ = os.Remove(tempPath)
-	}
-	if mode == model.ModeOverwrite && filepath.Clean(dest) != filepath.Clean(source) {
-		if err := os.Remove(source); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove original: %w", err)
-		}
-	}
-	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
+	staged, err := os.CreateTemp(dir, ".reframe-*.part")
 	if err != nil {
-		return err
+		return "", err
+	}
+	defer os.Remove(staged.Name())
+	in, err := os.Open(temp)
+	if err != nil {
+		staged.Close()
+		return "", err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+	perm := fs.FileMode(0o644)
+	if info, err := os.Stat(source); err == nil {
+		perm = info.Mode().Perm()
+	}
+	_, err = io.Copy(staged, in)
+	err = errors.Join(err, staged.Chmod(perm), staged.Sync(), staged.Close())
 	if err != nil {
-		return err
+		return "", err
 	}
-	defer out.Close()
-	if _, err := io.Copy(out, in); err != nil {
-		return err
+
+	if mode == model.ModeOverwrite && filepath.Clean(dest) == filepath.Clean(source) {
+		return dest, os.Rename(staged.Name(), dest)
 	}
-	return out.Close()
+	final, err := claim(staged.Name(), dest)
+	if err != nil {
+		return "", err
+	}
+	if mode == model.ModeOverwrite {
+		if err := os.Remove(source); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return final, fmt.Errorf("remove original: %w", err)
+		}
+	}
+	return final, nil
 }
 
-// RequireOneOffConfirm rejects an overwrite enqueue that was not confirmed.
-func RequireOneOffConfirm(mode string, confirm bool) error {
-	if mode == model.ModeOverwrite && !confirm {
-		return fmt.Errorf("overwrite requires confirmation")
+// claim gives staged the name dest, or "name (2)" and so on if that is taken.
+func claim(staged, dest string) (string, error) {
+	ext := filepath.Ext(dest)
+	stem := strings.TrimSuffix(dest, ext)
+	for n := 1; n < 1000; n++ {
+		candidate := dest
+		if n > 1 {
+			candidate = fmt.Sprintf("%s (%d)%s", stem, n, ext)
+		}
+		err := os.Link(staged, candidate)
+		if err == nil {
+			return candidate, nil
+		}
+		if errors.Is(err, os.ErrExist) {
+			continue
+		}
+		// Some network filesystems have no hard links.
+		if _, serr := os.Lstat(candidate); errors.Is(serr, os.ErrNotExist) {
+			return candidate, os.Rename(staged, candidate)
+		}
 	}
-	return nil
-}
-
-// RequireWatchConfirm rejects a create, or a switch into overwrite, that was not confirmed.
-// An update that stays in overwrite does not ask again.
-func RequireWatchConfirm(previousMode string, exists bool, nextMode string, confirm bool) error {
-	switching := nextMode == model.ModeOverwrite && (!exists || previousMode != model.ModeOverwrite)
-	if switching && !confirm {
-		return fmt.Errorf("overwrite requires confirmation")
-	}
-	return nil
+	return "", fmt.Errorf("no free name for %s", filepath.Base(dest))
 }

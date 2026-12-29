@@ -1,0 +1,164 @@
+@for (item of meta; track item.kind) {
+  @if (kinds().includes(item.kind)) {
+    <fieldset class="bg-card rounded-lg border p-4">
+      <legend class="sr-only">{{ item.label }}</legend>
+      <div class="flex items-center gap-2">
+        <ng-icon [name]="item.icon" class="text-muted-foreground" aria-hidden="true" />
+        <label class="flex-1 text-sm font-medium" [for]="prefix() + item.kind">{{ item.label }}</label>
+        <hlm-switch [inputId]="prefix() + item.kind" [checked]="profile()[item.kind].enabled" (checkedChange)="patch(item.kind, { enabled: $event })" />
+      </div>
+
+      @if (profile()[item.kind].enabled) {
+        <div class="mt-4 grid grid-cols-2 gap-3">
+          @switch (item.kind) {
+            @case ('image') {
+              @let image = profile().image;
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'format'">Format</label>
+                <hlm-native-select [selectId]="prefix() + 'format'" [value]="image.format" (valueChange)="patch('image', { format: $event ?? '' })">
+                  <option hlmNativeSelectOption value="">Keep the same</option>
+                  <option hlmNativeSelectOption value="jpeg">JPEG</option>
+                  <option hlmNativeSelectOption value="png">PNG</option>
+                  <option hlmNativeSelectOption value="webp">WebP</option>
+                  <option hlmNativeSelectOption value="gif">GIF</option>
+                  <option hlmNativeSelectOption value="bmp">BMP</option>
+                  <option hlmNativeSelectOption value="ico">ICO (icon)</option>
+                </hlm-native-select>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'quality'">Quality (JPEG, WebP)</label>
+                <input hlmInput [id]="prefix() + 'quality'" type="number" min="1" max="100" [value]="image.quality" (input)="patch('image', { quality: number($event) })" />
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'width'">Width</label>
+                <input hlmInput [id]="prefix() + 'width'" type="number" min="0" placeholder="Original" [value]="image.width || ''" (input)="patch('image', { width: number($event) })" />
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'height'">Height</label>
+                <input hlmInput [id]="prefix() + 'height'" type="number" min="0" placeholder="Original" [value]="image.height || ''" (input)="patch('image', { height: number($event) })" />
+              </div>
+              <div hlmField class="col-span-2">
+                <label hlmFieldLabel [for]="prefix() + 'fit'">When both sides are set</label>
+                <hlm-native-select
+                  [selectId]="prefix() + 'fit'"
+                  [value]="image.fitMode === 'exact' || !image.preserveAspect ? 'exact' : 'fit'"
+                  (valueChange)="patch('image', { fitMode: $event ?? 'fit', preserveAspect: $event === 'fit' })"
+                >
+                  <option hlmNativeSelectOption value="fit">Fit inside, keeping the shape</option>
+                  <option hlmNativeSelectOption value="exact">Stretch to exactly that size</option>
+                </hlm-native-select>
+              </div>
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Skip images already in this format and size
+                <hlm-switch [checked]="image.skipMatching" (checkedChange)="patch('image', { skipMatching: $event })" />
+              </label>
+            }
+            @case ('audio') {
+              @let audio = profile().audio;
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'acodec'">Codec</label>
+                <hlm-native-select [selectId]="prefix() + 'acodec'" [value]="audio.codec" (valueChange)="audioCodec($event ?? 'libmp3lame')">
+                  @for (codec of audioCodecs; track codec.value) {
+                    <option hlmNativeSelectOption [value]="codec.value">{{ codec.label }}</option>
+                  }
+                </hlm-native-select>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'bitrate'">Bitrate</label>
+                <input hlmInput [id]="prefix() + 'bitrate'" [disabled]="audio.codec === 'flac' || audio.codec === 'pcm_s16le'" [value]="audio.bitrate" placeholder="192k" (input)="patch('audio', { bitrate: value($event) })" />
+              </div>
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Skip files already at this codec and bitrate
+                <hlm-switch [checked]="audio.skipMatching" (checkedChange)="patch('audio', { skipMatching: $event })" />
+              </label>
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Keep the original if the result is larger
+                <hlm-switch [checked]="audio.keepOriginalIfLarger" (checkedChange)="patch('audio', { keepOriginalIfLarger: $event })" />
+              </label>
+              <div hlmField class="col-span-2">
+                <label hlmFieldLabel [for]="prefix() + 'aflags'">Extra ffmpeg flags</label>
+                <input hlmInput class="font-mono text-xs" [id]="prefix() + 'aflags'" [value]="audio.customFlags" (input)="patch('audio', { customFlags: value($event) })" spellcheck="false" />
+              </div>
+            }
+            @case ('video') {
+              @let video = profile().video;
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'vcodec'">Video</label>
+                <hlm-native-select [selectId]="prefix() + 'vcodec'" [value]="video.videoCodec" (valueChange)="videoCodec($event ?? 'libx265')">
+                  <option hlmNativeSelectOption value="libx265">H.265 (HEVC)</option>
+                  <option hlmNativeSelectOption value="libx264">H.264</option>
+                  <option hlmNativeSelectOption value="libsvtav1">AV1</option>
+                  <option hlmNativeSelectOption value="copy">Copy (remux only)</option>
+                </hlm-native-select>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'vaudio'">Audio</label>
+                <hlm-native-select [selectId]="prefix() + 'vaudio'" [value]="video.audioCodec" (valueChange)="patch('video', { audioCodec: $event ?? 'copy' })">
+                  <option hlmNativeSelectOption value="copy">Copy</option>
+                  <option hlmNativeSelectOption value="aac">AAC 192k</option>
+                  <option hlmNativeSelectOption value="ac3">AC3 384k</option>
+                </hlm-native-select>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'res'">Resolution</label>
+                <hlm-native-select [selectId]="prefix() + 'res'" [value]="video.resolution" [disabled]="video.videoCodec === 'copy'" (valueChange)="patch('video', { resolution: $event ?? '' })">
+                  <option hlmNativeSelectOption value="">Keep the same</option>
+                  <option hlmNativeSelectOption value="2160p">Up to 2160p</option>
+                  <option hlmNativeSelectOption value="1440p">Up to 1440p</option>
+                  <option hlmNativeSelectOption value="1080p">Up to 1080p</option>
+                  <option hlmNativeSelectOption value="720p">Up to 720p</option>
+                  <option hlmNativeSelectOption value="480p">Up to 480p</option>
+                </hlm-native-select>
+              </div>
+              <div hlmField>
+                <label hlmFieldLabel [for]="prefix() + 'container'">Container</label>
+                <hlm-native-select [selectId]="prefix() + 'container'" [value]="video.container" (valueChange)="patch('video', { container: $event ?? 'mkv' })">
+                  <option hlmNativeSelectOption value="mkv">MKV</option>
+                  <option hlmNativeSelectOption value="mp4">MP4</option>
+                </hlm-native-select>
+              </div>
+              @if (video.videoCodec !== 'copy') {
+                <div hlmField>
+                  <label hlmFieldLabel [for]="prefix() + 'crf'">Quality (CRF, lower is better)</label>
+                  <input hlmInput [id]="prefix() + 'crf'" inputmode="numeric" [value]="video.crf" (input)="patch('video', { crf: value($event) })" />
+                </div>
+                <div hlmField>
+                  <label hlmFieldLabel [for]="prefix() + 'preset'">Preset (slower is smaller)</label>
+                  <hlm-native-select [selectId]="prefix() + 'preset'" [value]="video.preset" (valueChange)="patch('video', { preset: $event ?? '' })">
+                    @for (preset of video.videoCodec === 'libsvtav1' ? av1Presets : presets; track preset) {
+                      <option hlmNativeSelectOption [value]="preset">{{ preset }}</option>
+                    }
+                  </hlm-native-select>
+                </div>
+              }
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Skip videos already in this codec and size
+                <hlm-switch [checked]="video.skipMatching" (checkedChange)="patch('video', { skipMatching: $event })" />
+              </label>
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Keep subtitles and extra tracks
+                <hlm-switch [checked]="video.keepExtraStreams" (checkedChange)="patch('video', { keepExtraStreams: $event })" />
+              </label>
+              <label class="col-span-2 flex items-center justify-between gap-2 text-sm">
+                Keep the original if the result is larger
+                <hlm-switch [checked]="video.keepOriginalIfLarger" (checkedChange)="patch('video', { keepOriginalIfLarger: $event })" />
+              </label>
+              <div hlmField class="col-span-2">
+                <label hlmFieldLabel [for]="prefix() + 'vflags'">Extra ffmpeg flags</label>
+                <input hlmInput class="font-mono text-xs" [id]="prefix() + 'vflags'" [value]="video.customFlags" (input)="patch('video', { customFlags: value($event) })" spellcheck="false" />
+              </div>
+            }
+          }
+        </div>
+        @if (item.kind !== 'image') {
+          <div class="mt-3">
+            <button hlmBtn variant="ghost" size="sm" type="button" (click)="preview(item.kind)">Show ffmpeg command</button>
+            @if (command()?.kind === item.kind) {
+              <p class="bg-muted mt-2 rounded-md p-2 font-mono text-xs break-all" role="status">{{ command()!.text }}</p>
+            }
+          </div>
+        }
+      }
+    </fieldset>
+  }
+}

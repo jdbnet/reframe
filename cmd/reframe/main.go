@@ -4,15 +4,21 @@
 package main
 
 import (
+	"fmt"
+	"log/slog"
 	"os"
+	_ "time/tzdata"
 
 	"github.com/jdbnet/reframe/internal/version"
 )
 
 func main() {
-	os.Exit(run(os.Args[1:]))
-}
-
-func usage() {
-	os.Stderr.WriteString("Reframe " + version.Version + "\n\nUsage:\n  reframe serve [--config reframe.yaml]\n")
+	if len(os.Args) > 1 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println(version.Version)
+		return
+	}
+	if err := run(os.Args[1:]); err != nil {
+		slog.Error("exiting", "err", err)
+		os.Exit(1)
+	}
 }

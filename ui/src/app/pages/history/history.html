@@ -1,0 +1,54 @@
+<div class="flex flex-wrap items-center gap-2">
+  <input hlmInput type="search" class="min-w-0 flex-1 basis-52" placeholder="Search file names" aria-label="Search file names" [value]="query()" (input)="filter('query', value($event))" />
+  <hlm-native-select selectId="status" [value]="status()" (valueChange)="filter('status', $event ?? '')">
+    <option hlmNativeSelectOption value="">Any result</option>
+    <option hlmNativeSelectOption value="success">Done</option>
+    <option hlmNativeSelectOption value="skipped">Skipped</option>
+    <option hlmNativeSelectOption value="failed">Failed</option>
+    <option hlmNativeSelectOption value="cancelled">Cancelled</option>
+  </hlm-native-select>
+  <hlm-native-select selectId="kind" [value]="kind()" (valueChange)="filter('kind', $event ?? '')">
+    <option hlmNativeSelectOption value="">Any type</option>
+    @for (item of kinds; track item.kind) {
+      <option hlmNativeSelectOption [value]="item.kind">{{ item.label }}</option>
+    }
+  </hlm-native-select>
+  @if (data()?.total) {
+    <button hlmBtn variant="ghost" type="button" (click)="clearing.set(true)">Clear history</button>
+  }
+</div>
+
+@if (error()) {
+  <p class="text-danger text-sm" role="alert">{{ error() }}</p>
+}
+
+@if (data(); as d) {
+  @if (d.jobs.length) {
+    <ul class="flex flex-col gap-2">
+      @for (job of d.jobs; track job.id) {
+        <li>
+          <app-job-row [job]="job">
+            @if (!session.desktop() && job.resultPath) {
+              <a hlmBtn variant="ghost" size="icon-sm" [href]="downloadUrl(job)" download aria-label="Download the result" title="Download the result"><ng-icon name="lucideDownload" /></a>
+            }
+            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Run again" title="Run again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
+            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Remove from history" title="Remove from history" (click)="remove(job)"><ng-icon name="lucideTrash2" /></button>
+          </app-job-row>
+        </li>
+      }
+    </ul>
+    <nav class="flex items-center justify-between gap-2" aria-label="History pages">
+      <p class="text-muted-foreground text-xs">{{ d.total }} {{ d.total === 1 ? 'job' : 'jobs' }}, page {{ page() }} of {{ pages() }}</p>
+      <div class="flex gap-2">
+        <button hlmBtn variant="outline" size="sm" type="button" [disabled]="page() <= 1" (click)="go(page() - 1)">Previous</button>
+        <button hlmBtn variant="outline" size="sm" type="button" [disabled]="page() >= pages()" (click)="go(page() + 1)">Next</button>
+      </div>
+    </nav>
+  } @else {
+    <app-empty icon="lucideHistory" [title]="filtered() ? 'No matches' : 'No history yet'" [description]="filtered() ? 'Try different filters.' : 'Finished jobs appear here.'" />
+  }
+} @else if (!error()) {
+  <hlm-skeleton class="h-24 w-full" />
+}
+
+<app-confirm [(open)]="clearing" title="Clear history?" description="This removes every finished job and empties the reports. Your files are not touched." action="Clear" (confirmed)="clear()" />

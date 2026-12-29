@@ -1,0 +1,67 @@
+<div class="w-fit">
+  <hlm-native-select selectId="range" [value]="'' + days()" (valueChange)="range($event ?? '30')">
+    <option hlmNativeSelectOption value="7">Last 7 days</option>
+    <option hlmNativeSelectOption value="30">Last 30 days</option>
+    <option hlmNativeSelectOption value="90">Last 90 days</option>
+    <option hlmNativeSelectOption value="0">All time</option>
+  </hlm-native-select>
+</div>
+
+@if (error()) {
+  <p class="text-danger text-sm" role="alert">{{ error() }}</p>
+}
+
+@if (empty()) {
+  <app-empty icon="lucideChartColumn" title="Nothing to report" description="Finished jobs in this period appear here." />
+} @else if (data()) {
+  <dl class="grid grid-cols-2 gap-3 @3xl/main:grid-cols-4">
+    @for (tile of tiles(); track tile.label) {
+      <div class="bg-card flex flex-col gap-1 rounded-lg border p-4">
+        <dt class="text-muted-foreground text-xs">{{ tile.label }}</dt>
+        <dd class="text-2xl font-semibold tracking-tight">{{ tile.value }}</dd>
+        <dd class="text-muted-foreground text-xs">{{ tile.note }}</dd>
+      </div>
+    }
+  </dl>
+
+  <div class="grid gap-3 @4xl/main:grid-cols-2">
+    <section class="bg-card min-w-0 rounded-lg border p-4">
+      <h2 class="mb-2 text-sm font-semibold">Space saved per day</h2>
+      <tanstack-chart hlmChart [options]="saved()" />
+    </section>
+    <section class="bg-card min-w-0 rounded-lg border p-4">
+      <h2 class="mb-2 text-sm font-semibold">Files converted per day</h2>
+      <tanstack-chart hlmChart [options]="converted()" />
+    </section>
+  </div>
+
+  <div class="bg-card rounded-lg border p-2">
+    <div hlmTableContainer>
+      <table hlmTable>
+        <caption class="sr-only">Results by type</caption>
+        <thead hlmTHead>
+          <tr hlmTr>
+            <th hlmTh>Type</th>
+            <th hlmTh class="text-right">Done</th>
+            <th hlmTh class="text-right">Skipped</th>
+            <th hlmTh class="text-right">Failed</th>
+            <th hlmTh class="text-right">Saved</th>
+          </tr>
+        </thead>
+        <tbody hlmTBody>
+          @for (kind of kinds(); track kind.kind) {
+            <tr hlmTr>
+              <td hlmTd>{{ kind.label }}</td>
+              <td hlmTd class="text-right tabular-nums">{{ kind.totals.success }}</td>
+              <td hlmTd class="text-right tabular-nums">{{ kind.totals.skipped }}</td>
+              <td hlmTd class="text-right tabular-nums">{{ kind.totals.failed }}</td>
+              <td hlmTd class="text-right tabular-nums">{{ bytes(kind.totals.saved) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  </div>
+} @else if (!error()) {
+  <hlm-skeleton class="h-24 w-full" />
+}

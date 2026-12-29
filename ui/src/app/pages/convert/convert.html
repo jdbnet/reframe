@@ -1,0 +1,117 @@
+<div class="grid grid-cols-1 items-start gap-4 @4xl/main:grid-cols-[minmax(0,1fr)_22rem]">
+  <section
+    class="bg-card min-w-0 rounded-lg border p-3"
+    [class.ring-2]="dragging()"
+    [class.ring-ring]="dragging()"
+    aria-label="Files"
+    (dragover)="drag($event, true)"
+    (dragleave)="drag($event, false)"
+    (drop)="drop($event)"
+  >
+    <div class="flex flex-wrap items-center gap-2">
+      @if (listing()?.path) {
+        <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Up one folder" title="Up one folder" (click)="open(listing()?.parent ?? '')"><ng-icon name="lucideCornerLeftUp" /></button>
+      }
+      <p class="min-w-0 flex-1 basis-40 truncate font-mono text-xs" [title]="listing()?.path ?? ''">{{ listing()?.path || 'Starting points' }}</p>
+      @if (session.desktop()) {
+        <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(false)">Choose file</button>
+        <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(true)">Choose folder</button>
+      } @else if (canUpload()) {
+        <input #file type="file" multiple accept="image/*,audio/*,video/*,.mkv,.flac,.opus,.m4a,.ico" class="hidden" (change)="picked(file)" />
+        <button hlmBtn variant="outline" size="sm" type="button" [disabled]="uploading() !== null" (click)="file.click()">
+          <ng-icon name="lucideUpload" aria-hidden="true" />{{ uploading() === null ? 'Upload' : 'Uploading…' }}
+        </button>
+      }
+    </div>
+
+    @if (uploading() !== null) {
+      <hlm-progress class="mt-2" [value]="uploading()" aria-label="Upload progress"><hlm-progress-indicator /></hlm-progress>
+    }
+    @if (error()) {
+      <p class="text-danger mt-2 text-sm" role="alert">{{ error() }}</p>
+    }
+
+    @if (listing(); as l) {
+      @if (!l.path) {
+        <ul class="mt-3 grid gap-2 @xl/main:grid-cols-2">
+          @for (root of l.roots; track root.path) {
+            <li>
+              <button type="button" class="hover:bg-muted flex w-full items-center gap-3 rounded-md border p-3 text-left" (click)="open(root.path)">
+                <ng-icon name="lucideFolder" class="text-primary" aria-hidden="true" />
+                <span class="min-w-0">
+                  <span class="block text-sm font-medium">{{ root.name }}</span>
+                  <span class="text-muted-foreground block truncate font-mono text-xs">{{ root.path }}</span>
+                </span>
+              </button>
+            </li>
+          }
+        </ul>
+        @if (canUpload()) {
+          <p class="text-muted-foreground mt-3 text-xs">You can also drop files anywhere on this panel to upload them.</p>
+        }
+      } @else if (l.entries.length) {
+        <label class="text-muted-foreground mt-3 flex w-fit items-center gap-2 text-xs">
+          <hlm-checkbox [checked]="allChosen()" (checkedChange)="toggleAll($event)" />
+          Select all {{ l.entries.length }}
+        </label>
+        <ul class="mt-2 grid grid-cols-2 gap-2 @xl/main:grid-cols-3 @6xl/main:grid-cols-5" [attr.aria-busy]="loading()">
+          @for (entry of shown(); track entry.path) {
+            <li class="flex min-w-0 flex-col overflow-hidden rounded-md border" [class.border-primary]="chosen().has(entry.path)">
+              <button
+                type="button"
+                class="bg-muted relative grid aspect-video place-items-center overflow-hidden"
+                [attr.aria-label]="(entry.dir ? 'Open ' : 'Select ') + entry.name"
+                [attr.aria-pressed]="entry.dir ? null : chosen().has(entry.path)"
+                (click)="entry.dir ? open(entry.path) : toggle(entry, !chosen().has(entry.path))"
+              >
+                <ng-icon [name]="icon(entry)" size="1.75rem" class="text-muted-foreground" aria-hidden="true" />
+                @if (preview(entry); as src) {
+                  <img [src]="src" alt="" loading="lazy" decoding="async" class="absolute inset-0 size-full object-contain" (error)="$any($event.target).hidden = true" />
+                }
+              </button>
+              <div class="flex items-start gap-2 p-2">
+                <hlm-checkbox class="mt-0.5" [checked]="chosen().has(entry.path)" (checkedChange)="toggle(entry, $event)" [aria-label]="'Select ' + entry.name" />
+                <div class="min-w-0 flex-1">
+                  <p class="truncate text-xs font-medium" [title]="entry.name">{{ entry.name }}</p>
+                  <p class="text-muted-foreground truncate text-xs">{{ details(entry) }}</p>
+                </div>
+              </div>
+              @if (!session.desktop() && !entry.dir) {
+                <div class="flex justify-end gap-1 px-1 pb-1">
+                  <a hlmBtn variant="ghost" size="icon-xs" [href]="downloadUrl(entry)" download [attr.aria-label]="'Download ' + entry.name" title="Download"><ng-icon name="lucideDownload" /></a>
+                  @if (removable(entry)) {
+                    <button hlmBtn variant="ghost" size="icon-xs" type="button" [attr.aria-label]="'Delete ' + entry.name" title="Delete" (click)="ask(entry)"><ng-icon name="lucideTrash2" /></button>
+                  }
+                </div>
+              }
+            </li>
+          }
+        </ul>
+        @if (l.entries.length > limit()) {
+          <button hlmBtn variant="outline" class="mt-3 w-full" type="button" (click)="limit.set(limit() + 200)">Show more</button>
+        }
+      } @else {
+        <app-empty icon="lucideFolder" title="No media here" [description]="canUpload() ? 'Upload files or drop them here.' : 'This folder has no images, audio or video.'" />
+      }
+    } @else if (!error()) {
+      <hlm-skeleton class="mt-3 h-40 w-full" />
+    }
+  </section>
+
+  <div class="flex min-w-0 flex-col gap-4">
+    <app-profile-form [(profile)]="profile" prefix="c" />
+    <div class="bg-card flex flex-col gap-3 rounded-lg border p-4">
+      <app-output-fields [(mode)]="mode" [(dir)]="dir" prefix="c" />
+      <div class="flex items-center justify-between gap-2">
+        <p class="text-muted-foreground text-xs" role="status">{{ chosen().size }} selected</p>
+        @if (chosen().size) {
+          <button hlmBtn variant="link" size="sm" type="button" (click)="clearChosen()">Clear selection</button>
+        }
+      </div>
+      <button hlmBtn type="button" [disabled]="!chosen().size || busy()" (click)="convert()">{{ busy() ? 'Queuing…' : 'Convert' }}</button>
+    </div>
+  </div>
+</div>
+
+<app-confirm [(open)]="confirming" title="Replace originals?" description="The selected files are replaced by their converted versions. This cannot be undone." action="Replace originals" (confirmed)="convert(true)" />
+<app-confirm [(open)]="deleting" title="Delete file?" [description]="'This permanently deletes ' + (doomed()?.name ?? '') + '.'" (confirmed)="remove()" />

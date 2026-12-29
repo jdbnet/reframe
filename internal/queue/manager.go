@@ -1,98 +1,88 @@
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package queue runs waiting jobs.
 package queue
 
 import (
 	"context"
+	"log/slog"
+	"runtime"
 	"sync"
 	"time"
 
-	"gorm.io/gorm"
-
-	"github.com/jdbnet/reframe/internal/db"
+	"github.com/jdbnet/reframe/internal/events"
 	"github.com/jdbnet/reframe/internal/model"
 	"github.com/jdbnet/reframe/internal/notify"
+	"github.com/jdbnet/reframe/internal/runner"
+	"github.com/jdbnet/reframe/internal/settings"
+	"github.com/jdbnet/reframe/internal/store"
 )
 
-type Result struct {
-	Skipped    bool
-	Detail     string
-	OutputSize int64
-}
-
 type Runner interface {
-	Run(ctx context.Context, job *db.Job, progress func(float64)) (Result, error)
-}
-
-type Events interface {
-	JobUpdated(job db.Job)
-	Progress(id uint, progress float64)
+	Run(ctx context.Context, job *store.Job, limits runner.Limits, progress func(float64)) (runner.Result, error)
 }
 
 type Manager struct {
-	DB      *gorm.DB
-	Runner  Runner
-	Events  Events
-	Notify  notify.Options
-	Workers int
-	Paused  func() bool
-	Window  func() (string, string)
+	Store    store.Store
+	Runner   Runner
+	Settings *settings.Store
+	Hub      *events.Hub
+	// OnDone is told about every job that finished successfully or was skipped.
+	OnDone func(store.Job)
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	wg      sync.WaitGroup
 	trigger chan struct{}
+
 	mu      sync.Mutex
-	running map[uint]context.CancelFunc
+	running map[int64]*active
 }
 
-func New(gdb *gorm.DB, runner Runner) *Manager {
+type active struct {
+	cancel    context.CancelFunc
+	cancelled bool // by the user, as opposed to shutting down
+}
+
+func New(st store.Store, r Runner, s *settings.Store, hub *events.Hub) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
-		DB: gdb, Runner: runner, Workers: 1,
-		ctx: ctx, cancel: cancel,
-		trigger: make(chan struct{}, 1),
-		running: map[uint]context.CancelFunc{},
+		Store: st, Runner: r, Settings: s, Hub: hub, ctx: ctx, cancel: cancel,
+		trigger: make(chan struct{}, 1), running: map[int64]*active{},
 	}
 }
 
-func (m *Manager) Start() {
-	_ = db.MarkInterrupted(m.DB)
-	n := m.Workers
-	if n < 1 {
-		n = 1
+// Start requeues whatever was interrupted and begins dispatching.
+func (m *Manager) Start() error {
+	if err := m.Store.ResetProcessing(); err != nil {
+		return err
 	}
-	if n > 16 {
-		n = 16
-	}
-	for i := 0; i < n; i++ {
-		m.wg.Add(1)
-		go func() {
-			defer m.wg.Done()
-			for {
-				select {
-				case <-m.ctx.Done():
-					return
-				case <-m.trigger:
-					for m.ProcessOne(m.ctx) {
-					}
-				}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		// The tick picks up the encode window opening.
+		tick := time.NewTicker(10 * time.Second)
+		defer tick.Stop()
+		for {
+			m.dispatch()
+			select {
+			case <-m.ctx.Done():
+				return
+			case <-m.trigger:
+			case <-tick.C:
 			}
-		}()
-	}
-	m.Trigger()
+		}
+	}()
+	return nil
 }
 
 func (m *Manager) Stop() {
 	m.cancel()
-	m.mu.Lock()
-	for _, c := range m.running {
-		c()
-	}
-	m.mu.Unlock()
 	m.wg.Wait()
 }
 
+// Trigger looks for work now.
 func (m *Manager) Trigger() {
 	select {
 	case m.trigger <- struct{}{}:
@@ -100,103 +90,140 @@ func (m *Manager) Trigger() {
 	}
 }
 
-func (m *Manager) allowed() bool {
-	if m.Paused != nil && m.Paused() {
-		return false
+// Allowed reports whether new jobs may start.
+func (m *Manager) Allowed() (bool, string) {
+	q := m.Settings.Queue()
+	if q.Paused {
+		return false, "paused"
 	}
-	start, end := "", ""
-	if m.Window != nil {
-		start, end = m.Window()
+	if !WindowOpen(q.WindowStart, q.WindowEnd, time.Now()) {
+		return false, "outside_window"
 	}
-	return WindowOpen(start, end, time.Now())
+	return true, ""
 }
 
-// ProcessOne claims and finishes a single pending job.
-// A runner error is recorded on that job and does not stop the caller from processing the next one.
-// It returns false when there is nothing to run.
-func (m *Manager) ProcessOne(ctx context.Context) bool {
-	if !m.allowed() {
-		return false
+func (m *Manager) dispatch() {
+	for m.ctx.Err() == nil {
+		if ok, _ := m.Allowed(); !ok {
+			return
+		}
+		m.mu.Lock()
+		full := len(m.running) >= m.Settings.Engine().Workers
+		m.mu.Unlock()
+		if full {
+			return
+		}
+		job, ok, err := m.Store.Claim()
+		if err != nil {
+			slog.Error("could not take the next job", "err", err)
+		}
+		if err != nil || !ok {
+			return
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		a := &active{cancel: cancel}
+		m.mu.Lock()
+		m.running[job.ID] = a
+		m.mu.Unlock()
+		m.wg.Add(1)
+		go m.run(ctx, job, a)
 	}
-	job, ok, err := db.ClaimNext(m.DB)
-	if err != nil || !ok {
-		return false
+}
+
+func (m *Manager) run(ctx context.Context, job store.Job, a *active) {
+	defer m.wg.Done()
+	defer a.cancel()
+	m.Hub.Publish("job", job)
+	slog.Info("job started", "job", job.ID, "file", job.SourcePath)
+	engine := m.Settings.Engine()
+	limits := runner.Limits{Cores: engine.Cores, MinFree: int64(engine.MinFreeGB) << 30}
+	// Pictures are converted in this process, so Go's own parallelism is what limits them.
+	if engine.Cores > 0 {
+		runtime.GOMAXPROCS(min(engine.Cores, runtime.NumCPU()))
+	} else {
+		runtime.SetDefaultGOMAXPROCS()
 	}
-	m.emit(*job)
-	jobCtx, cancel := context.WithCancel(ctx)
-	m.mu.Lock()
-	m.running[job.ID] = cancel
-	m.mu.Unlock()
-	started := time.Now()
-	res, runErr := m.Runner.Run(jobCtx, job, func(p float64) {
-		_ = m.DB.Model(&db.Job{}).Where("id = ?", job.ID).Update("progress", p).Error
-		if m.Events != nil {
-			m.Events.Progress(job.ID, p)
+	var saved time.Time
+	res, err := m.Runner.Run(ctx, &job, limits, func(p float64) {
+		m.Hub.Publish("progress", map[string]any{"id": job.ID, "progress": p})
+		if time.Since(saved) > 2*time.Second {
+			saved = time.Now()
+			_ = m.Store.SetProgress(job.ID, p)
 		}
 	})
-	cancel()
+
 	m.mu.Lock()
+	cancelled := a.cancelled
 	delete(m.running, job.ID)
 	m.mu.Unlock()
+	defer m.Trigger()
 
-	now := time.Now()
-	job.FinishedAt = &now
-	elapsed := now.Sub(started).Seconds()
+	job.FinishedAt = store.Now()
+	job.ResultPath, job.OutputSize, job.Detail = res.ResultPath, res.OutputSize, res.Detail
+	kind := ""
 	switch {
-	case runErr != nil:
-		job.Status = model.StatusFailed
-		job.Error = runErr.Error()
-		m.notify(*job, notify.KindFailed, job.Error, elapsed)
+	case err != nil && cancelled:
+		job.Status = model.StatusCancelled
+	case err != nil && m.ctx.Err() != nil:
+		// Shutting down: run it again next time.
+		job.Status, job.Progress, job.StartedAt, job.FinishedAt = model.StatusPending, 0, 0, 0
+	case err != nil:
+		job.Status, job.Error, kind = model.StatusFailed, err.Error(), notify.KindFailed
 	case res.Skipped:
-		job.Status = model.StatusSkipped
-		job.Detail = res.Detail
-		job.OutputSize = res.OutputSize
-		m.notify(*job, notify.KindSkip, res.Detail, elapsed)
+		job.Status, kind = model.StatusSkipped, notify.KindSkip
 	default:
-		job.Status = model.StatusSuccess
-		job.OutputSize = res.OutputSize
-		job.Progress = 100
-		job.Detail = res.Detail
-		m.notify(*job, notify.KindSuccess, "", elapsed)
+		job.Status, job.Progress, kind = model.StatusSuccess, 100, notify.KindSuccess
 	}
-	_ = m.DB.Save(job).Error
-	m.emit(*job)
-	m.Trigger()
-	return true
-}
-
-func (m *Manager) Cancel(id uint) error {
-	m.mu.Lock()
-	cancel, running := m.running[id]
-	m.mu.Unlock()
-	if running {
-		cancel()
-		return nil
+	if err := m.Store.SaveResult(job); err != nil {
+		slog.Error("could not save the result", "job", job.ID, "err", err)
 	}
-	res := m.DB.Where("id = ? AND status = ?", id, model.StatusPending).Delete(&db.Job{})
-	return res.Error
-}
-
-func (m *Manager) emit(job db.Job) {
-	if m.Events != nil {
-		m.Events.JobUpdated(job)
+	slog.Info("job "+job.Status, "job", job.ID, "file", job.SourcePath, "detail", job.Detail+job.Error)
+	if m.OnDone != nil && (job.Status == model.StatusSuccess || job.Status == model.StatusSkipped) {
+		m.OnDone(job)
+	}
+	m.Hub.Publish("job", job)
+	if kind != "" {
+		m.notify(job, kind)
 	}
 }
 
-func (m *Manager) notify(job db.Job, kind, detail string, elapsed float64) {
+func (m *Manager) notify(job store.Job, kind string) {
+	opts, err := m.Settings.Notifications()
+	if err != nil {
+		slog.Warn("notifications", "err", err)
+		return
+	}
+	detail := job.Detail
+	if kind == notify.KindFailed {
+		detail = job.Error
+	}
 	saved := int64(0)
 	if kind == notify.KindSuccess {
 		saved = job.OriginalSize - job.OutputSize
 	}
-	notify.Send(m.Notify, notify.Event{
+	notify.Send(opts, notify.Event{
 		Kind: kind, FilePath: job.SourcePath, MediaType: job.Kind,
 		OriginalSize: job.OriginalSize, EncodedSize: job.OutputSize, SizeSaved: saved,
-		ProcessingTime: elapsed, Detail: detail,
+		ProcessingTime: float64(job.FinishedAt-job.StartedAt) / 1000, Detail: detail,
 	})
 }
 
-// Drain processes until the queue is empty or paused. Used by tests.
-func (m *Manager) Drain(ctx context.Context) {
-	for m.ProcessOne(ctx) {
+// Cancel stops a running job or removes a waiting one.
+func (m *Manager) Cancel(id int64) error {
+	m.mu.Lock()
+	a, ok := m.running[id]
+	if ok {
+		a.cancelled = true
+		a.cancel()
 	}
+	m.mu.Unlock()
+	if ok {
+		return nil
+	}
+	deleted, err := m.Store.DeletePending(id)
+	if err == nil && !deleted {
+		return store.ErrNotFound
+	}
+	m.Hub.Publish("queue", nil)
+	return err
 }

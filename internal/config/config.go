@@ -1,223 +1,141 @@
-// Copyright (C) 2026 JDB-NET Limited
-// SPDX-License-Identifier: GPL-3.0-or-later
-
-//go:build server
-
+// Package config reads the app's settings from the environment (and .env in development).
 package config
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	"github.com/joho/godotenv"
+)
+
+const (
+	SQLite  = "sqlite"
+	MariaDB = "mariadb"
 )
 
 type Config struct {
-	Server        ServerConfig        `yaml:"server"`
-	Auth          AuthConfig          `yaml:"auth"`
-	Database      DatabaseConfig      `yaml:"database"`
-	Encoder       EncoderConfig       `yaml:"encoder"`
-	Notifications NotificationsConfig `yaml:"notifications"`
-	PUID          int                 `yaml:"puid"`
-	PGID          int                 `yaml:"pgid"`
-	BrowseRoots   []string            `yaml:"browse_roots"`
+	Port    int
+	DataDir string
+
+	DBDriver   string
+	DBHost     string
+	DBPort     int
+	DBUser     string
+	DBPassword string
+	DBName     string
+
+	AdminUsername string
+	AdminPassword string
+	AuthDisabled  bool
+	// TrustProxy takes the client address from X-Forwarded-For. Only set it behind a reverse proxy.
+	TrustProxy bool
+
+	// MediaRoots are the folders the web UI may read and write.
+	MediaRoots []string
+	FFmpegPath string
+	TempDir    string
+	// AllowedHosts are extra host names accepted when there is no login.
+	AllowedHosts []string
+	MaxUploadMB  int
+	// Desktop is set by the desktop build, never from the environment.
+	Desktop bool
 }
 
-type ServerConfig struct {
-	Port       int    `yaml:"port"`
-	ListenAddr string `yaml:"listen_addr"`
-	TimeZone   string `yaml:"timezone"`
-}
+// Load reads .env if there is one (real environment variables win) and validates the result.
+func Load() (Config, error) {
+	_ = godotenv.Load()
 
-type AuthConfig struct {
-	Username string `yaml:"username"`
-	Password string `yaml:"password"`
-}
+	c := Config{
+		DataDir:       env("DATA_DIR", "./data"),
+		DBDriver:      env("DB_DRIVER", SQLite),
+		DBHost:        env("DB_HOST", "127.0.0.1"),
+		DBUser:        env("DB_USER", "reframe"),
+		DBPassword:    env("DB_PASSWORD", ""),
+		DBName:        env("DB_NAME", "reframe"),
+		AdminUsername: env("ADMIN_USERNAME", "admin"),
+		AdminPassword: env("ADMIN_PASSWORD", ""),
+		FFmpegPath:    env("FFMPEG_PATH", "ffmpeg"),
+		MediaRoots:    list(os.Getenv("MEDIA_ROOTS")),
+		AllowedHosts:  list(os.Getenv("ALLOWED_HOSTS")),
+	}
 
-type DatabaseConfig struct {
-	Driver   string `yaml:"driver"`
-	Path     string `yaml:"path"`
-	Host     string `yaml:"host"`
-	Port     int    `yaml:"port"`
-	User     string `yaml:"user"`
-	Password string `yaml:"password"`
-	Name     string `yaml:"name"`
-}
+	var err error
+	if c.Port, err = envInt("PORT", 8080); err != nil {
+		return c, err
+	}
+	if c.DBPort, err = envInt("DB_PORT", 3306); err != nil {
+		return c, err
+	}
+	if c.AuthDisabled, err = envBool("AUTH_DISABLED"); err != nil {
+		return c, err
+	}
+	if c.TrustProxy, err = envBool("TRUST_PROXY"); err != nil {
+		return c, err
+	}
 
-type EncoderConfig struct {
-	FFmpegPath string `yaml:"ffmpeg_path"`
-	TempDir    string `yaml:"temp_dir"`
-	Workers    int    `yaml:"workers"`
-	Threads    int    `yaml:"threads"`
-	MinFreeGB  int    `yaml:"min_free_gb"`
-}
-
-type NotificationsConfig struct {
-	Events     []string      `yaml:"events"`
-	WebhookURL string        `yaml:"webhook_url"`
-	Ntfy       NtfyConfig    `yaml:"ntfy"`
-	Discord    DiscordConfig `yaml:"discord"`
-	Gotify     GotifyConfig  `yaml:"gotify"`
-}
-
-type NtfyConfig struct {
-	URL   string `yaml:"url"`
-	Token string `yaml:"token"`
-}
-
-type DiscordConfig struct {
-	WebhookURL string `yaml:"webhook_url"`
-}
-
-type GotifyConfig struct {
-	URL   string `yaml:"url"`
-	Token string `yaml:"token"`
-}
-
-func Load(path string) (*Config, error) {
-	var cfg Config
-	data, err := os.ReadFile(path)
-	if err == nil {
-		if err := yaml.Unmarshal(data, &cfg); err != nil {
-			return nil, fmt.Errorf("could not parse config file: %w", err)
+	if c.MaxUploadMB, err = envInt("MAX_UPLOAD_MB", 4096); err != nil {
+		return c, err
+	}
+	if c.DataDir, err = filepath.Abs(c.DataDir); err != nil {
+		return c, err
+	}
+	c.TempDir = env("TEMP_DIR", filepath.Join(c.DataDir, "tmp"))
+	for i, root := range c.MediaRoots {
+		if c.MediaRoots[i], err = filepath.Abs(root); err != nil {
+			return c, err
 		}
-	} else if !os.IsNotExist(err) {
-		return nil, err
 	}
-	cfg.Server.Port = envInt(cfg.Server.Port, "REFRAME_PORT")
-	cfg.Server.ListenAddr = envStr(cfg.Server.ListenAddr, "REFRAME_LISTEN_ADDR")
-	if tz := os.Getenv("TZ"); tz != "" {
-		cfg.Server.TimeZone = tz
+
+	if c.DBDriver != SQLite && c.DBDriver != MariaDB {
+		return c, fmt.Errorf("DB_DRIVER must be %q or %q, not %q", SQLite, MariaDB, c.DBDriver)
 	}
-	if cfg.Server.TimeZone != "" {
-		_ = os.Setenv("TZ", cfg.Server.TimeZone)
+	if !c.AuthDisabled && c.AdminPassword == "" {
+		return c, errors.New("ADMIN_PASSWORD is required (or set AUTH_DISABLED=true to run without a login)")
 	}
-	cfg.Auth.Username = envStr(cfg.Auth.Username, "REFRAME_AUTH_USER")
-	cfg.Auth.Password = envStr(cfg.Auth.Password, "REFRAME_AUTH_PASS")
-	cfg.Database.Driver = envStr(cfg.Database.Driver, "REFRAME_DB_DRIVER")
-	cfg.Database.Path = envStr(cfg.Database.Path, "REFRAME_DB_PATH")
-	cfg.Database.Host = envStr(cfg.Database.Host, "REFRAME_DB_HOST")
-	cfg.Database.Port = envInt(cfg.Database.Port, "REFRAME_DB_PORT")
-	cfg.Database.User = envStr(cfg.Database.User, "REFRAME_DB_USER")
-	cfg.Database.Password = envStr(cfg.Database.Password, "REFRAME_DB_PASS")
-	cfg.Database.Name = envStr(cfg.Database.Name, "REFRAME_DB_NAME")
-	cfg.Encoder.FFmpegPath = envStr(cfg.Encoder.FFmpegPath, "REFRAME_FFMPEG_PATH")
-	cfg.Encoder.TempDir = envStr(cfg.Encoder.TempDir, "REFRAME_ENCODER_TEMP")
-	cfg.Encoder.Workers = envInt(cfg.Encoder.Workers, "REFRAME_ENCODER_WORKERS")
-	cfg.Encoder.Threads = envInt(cfg.Encoder.Threads, "REFRAME_ENCODER_THREADS")
-	cfg.Encoder.MinFreeGB = envInt(cfg.Encoder.MinFreeGB, "REFRAME_ENCODER_MIN_FREE_GB")
-	cfg.Notifications.WebhookURL = envStr(cfg.Notifications.WebhookURL, "REFRAME_WEBHOOK_URL")
-	cfg.Notifications.Ntfy.URL = envStr(cfg.Notifications.Ntfy.URL, "REFRAME_NTFY_URL")
-	cfg.Notifications.Ntfy.Token = envStr(cfg.Notifications.Ntfy.Token, "REFRAME_NTFY_TOKEN")
-	cfg.Notifications.Discord.WebhookURL = envStr(cfg.Notifications.Discord.WebhookURL, "REFRAME_DISCORD_WEBHOOK_URL")
-	cfg.Notifications.Gotify.URL = envStr(cfg.Notifications.Gotify.URL, "REFRAME_GOTIFY_URL")
-	cfg.Notifications.Gotify.Token = envStr(cfg.Notifications.Gotify.Token, "REFRAME_GOTIFY_TOKEN")
-	if events := os.Getenv("REFRAME_NOTIFY_EVENTS"); events != "" {
-		cfg.Notifications.Events = splitCSV(events)
-	}
-	if roots := os.Getenv("REFRAME_BROWSE_ROOTS"); roots != "" {
-		cfg.BrowseRoots = splitCSV(roots)
-	}
-	cfg.PUID = envInt(cfg.PUID, "PUID")
-	cfg.PGID = envInt(cfg.PGID, "PGID")
-	applyDefaults(&cfg)
-	return &cfg, nil
+	return c, nil
 }
 
-func applyDefaults(cfg *Config) {
-	if cfg.Server.Port <= 0 {
-		cfg.Server.Port = 8080
-	}
-	if cfg.Server.ListenAddr == "" {
-		cfg.Server.ListenAddr = "0.0.0.0"
-	}
-	cfg.Database.Driver = normalizeDriver(cfg.Database.Driver, cfg.Database.Host)
-	if cfg.Database.Driver == "sqlite" && cfg.Database.Path == "" {
-		cfg.Database.Path = "reframe.db"
-	}
-	if cfg.Database.Driver == "mysql" && cfg.Database.Port <= 0 {
-		cfg.Database.Port = 3306
-	}
-	if cfg.Encoder.TempDir == "" {
-		cfg.Encoder.TempDir = "/tmp/reframe"
-	}
-	if cfg.Encoder.Workers <= 0 {
-		cfg.Encoder.Workers = 1
-	}
-	if cfg.Encoder.Workers > 16 {
-		cfg.Encoder.Workers = 16
-	}
-	if cfg.Encoder.Threads < 0 {
-		cfg.Encoder.Threads = 0
-	}
-	if cfg.Encoder.Threads > 256 {
-		cfg.Encoder.Threads = 256
-	}
-	if cfg.Encoder.MinFreeGB <= 0 {
-		cfg.Encoder.MinFreeGB = 5
-	}
-	if cfg.PUID <= 0 {
-		cfg.PUID = 1000
-	}
-	if cfg.PGID <= 0 {
-		cfg.PGID = 1000
-	}
-	if len(cfg.Notifications.Events) == 0 {
-		cfg.Notifications.Events = []string{"success", "skip", "failed"}
-	}
-}
-
-func normalizeDriver(driver, host string) string {
-	switch strings.ToLower(strings.TrimSpace(driver)) {
-	case "sqlite", "sqlite3":
-		return "sqlite"
-	case "mysql", "mariadb":
-		return "mysql"
-	}
-	if host != "" {
-		return "mysql"
-	}
-	return "sqlite"
-}
-
-func (c DatabaseConfig) MySQLDSN() string {
-	return fmt.Sprintf("%s:%s@tcp(%s:%d)/%s?parseTime=true&loc=UTC&charset=utf8mb4",
-		c.User, c.Password, c.Host, c.Port, c.Name)
-}
-
-func envStr(current, key string) string {
-	if v := os.Getenv(key); v != "" {
-		return v
-	}
-	return current
-}
-
-func envInt(current int, key string) int {
-	v := os.Getenv(key)
-	if v == "" {
-		return current
-	}
-	n, err := strconv.Atoi(v)
-	if err != nil {
-		return current
-	}
-	return n
-}
-
-func splitCSV(s string) []string {
-	parts := strings.Split(s, ",")
-	out := make([]string, 0, len(parts))
-	for _, p := range parts {
-		p = strings.TrimSpace(p)
-		if p != "" {
-			out = append(out, p)
+func list(value string) []string {
+	var out []string
+	for _, part := range strings.Split(value, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
 		}
 	}
 	return out
 }
 
-func ListenAddr(cfg *Config) string {
-	return fmt.Sprintf("%s:%d", cfg.Server.ListenAddr, cfg.Server.Port)
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func envInt(key string, fallback int) (int, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return fallback, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%s must be a number, not %q", key, v)
+	}
+	return n, nil
+}
+
+func envBool(key string) (bool, error) {
+	v := os.Getenv(key)
+	if v == "" {
+		return false, nil
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%s must be true or false, not %q", key, v)
+	}
+	return b, nil
 }

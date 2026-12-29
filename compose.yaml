@@ -1,0 +1,25 @@
+services:
+  reframe:
+    image: ghcr.io/jdbnet/reframe:latest
+    build: .
+    container_name: reframe
+    restart: unless-stopped
+    # Set to the account that owns the media. A different id also needs to own the data volume.
+    user: "1000:1000"
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+      - ./media:/media
+    environment:
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      # To use MariaDB instead of the SQLite file in /data:
+      # DB_DRIVER: mariadb
+      # DB_HOST: mariadb
+      # DB_USER: reframe
+      # DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      # DB_NAME: reframe
+
+volumes:
+  data:

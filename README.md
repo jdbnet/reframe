@@ -3,39 +3,47 @@
 
   # Reframe
 
-  Convert images, audio, and video in one queue, on the desktop or a server.
+  Convert images, audio and video in one queue, on your desktop or a server.
 
 </div>
 
 ---
 
-Reframe converts images, audio, and video in one queue. Open a file or a folder for a one-off job, or add a watch folder that picks up new files on its own. It replaces GoImage and GoEncode.
-
-The desktop build opens a window. `reframe serve` is the headless server and the Docker entrypoint.
+Reframe brings GoImage and GoEncode together. Pick files for a one-off conversion, or point it at a folder and let it convert whatever arrives. It runs as a Linux desktop app, or as a web app in Docker.
 
 <p align="center">
-  <img src="img/screenshots/tour.webp" alt="A tour of Reframe: the queue, a one-off job, watch folders and settings" />
+  <img src="img/screenshots/queue.png" alt="The queue, with one video converting and two files waiting" />
 </p>
 
-## Screenshots
+## What it does
 
-Click any screenshot to see it full size. All data shown is made up.
+- **Images**: JPEG, PNG, WebP, GIF, BMP and ICO, with resizing. Photo orientation and GIF animation are kept.
+- **Audio**: MP3, AAC, Opus, Vorbis, FLAC and WAV.
+- **Video**: H.265, H.264, AV1 or a straight remux, with a resolution cap.
+- **Watch folders** that wait for a file to stop changing before touching it.
+- **Queue controls**: pause, a daily time window, move a job to the front, cancel, run again.
+- **A CPU limit**: choose how many cores encoding may use.
+- **History, reports and live logs**, including the ffmpeg command for each job.
+- **Uploads and downloads** in the browser.
+- **Notifications** to Gotify, ntfy, Discord or a webhook.
+
+Originals are only replaced when you ask for it and confirm, and only once the new file is complete.
 
 <table>
   <tr>
     <td width="50%" align="center">
-      <a href="img/screenshots/queue.png"><img src="img/screenshots/queue.png" alt="Queue" /></a>
-      <br /><sub>Queue</sub>
+      <a href="img/screenshots/convert.png"><img src="img/screenshots/convert.png" alt="Choosing files to convert" /></a>
+      <br /><sub>Convert</sub>
     </td>
     <td width="50%" align="center">
-      <a href="img/screenshots/job.png"><img src="img/screenshots/job.png" alt="New video job" /></a>
-      <br /><sub>New video job</sub>
+      <a href="img/screenshots/folders.png"><img src="img/screenshots/folders.png" alt="Watch folders" /></a>
+      <br /><sub>Watch folders</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
-      <a href="img/screenshots/watch-edit.png"><img src="img/screenshots/watch-edit.png" alt="Watch folder" /></a>
-      <br /><sub>Watch folder</sub>
+      <a href="img/screenshots/reports.png"><img src="img/screenshots/reports.png" alt="Reports of space saved" /></a>
+      <br /><sub>Reports</sub>
     </td>
     <td width="50%" align="center">
       <a href="img/screenshots/settings.png"><img src="img/screenshots/settings.png" alt="Settings" /></a>
@@ -44,7 +52,19 @@ Click any screenshot to see it full size. All data shown is made up.
   </tr>
 </table>
 
-Releases use conventional commits.
+## Docker
+
+```bash
+echo 'ADMIN_PASSWORD=choose-a-long-one' > .env
+mkdir media
+docker compose up -d
+```
+
+Then open <http://localhost:8080> and sign in as `admin`.
+
+Put your files under `/media`, or upload them in the browser. The container runs as user 1000. To match the account that owns your files, change `user:` in `compose.yaml` and give the data volume to the same id.
+
+Put it behind a reverse proxy with HTTPS before exposing it beyond your own network, and set `TRUST_PROXY=true`.
 
 ## Desktop
 
@@ -63,54 +83,48 @@ curl -fsSL https://pacman.jdbnet.co.uk/install/jdbnet.sh | sudo bash
 sudo pacman -S reframe
 ```
 
-The package installs `/usr/bin/reframe`. It needs ffmpeg, GTK 3, and WebKitGTK 4.1.
-
-## Docker Compose
-
-`reframe serve` listens on `0.0.0.0:8080` unless `REFRAME_LISTEN_ADDR` or `REFRAME_PORT` says otherwise. Set `REFRAME_AUTH_USER` and `REFRAME_AUTH_PASS` before that port is reachable from another machine. The path browser and accepted paths are limited to `REFRAME_BROWSE_ROOTS`. An empty list disables them.
-
-The container runs as `puid`:`pgid` from `reframe.yaml`, or `PUID` and `PGID` in the environment. The default is `1000:1000`. Startup chowns `/data` to that user and does not change `/media`, so `./media` must already be writable by that user. That lets the id match the account that owns the files on a NAS.
-
-```bash
-docker compose up
-```
-
-The example uses SQLite and needs no database password. Optional MariaDB is the `mariadb` profile in `docker-compose.yml`, with the password placeholder `change-me`.
+The packages need ffmpeg, GTK 3 and WebKitGTK 4.1. There is no sign-in on the desktop: the app only listens on your own machine and rejects anything without the window's one-time token. Data is kept in `~/.local/share/reframe`, and converted files go to `~/Reframe` unless you choose otherwise.
 
 ## Configuration
 
-`reframe serve` reads `reframe.yaml` from the working directory, or the file given with `--config`. Environment variables win over the file. The image does not include a config file; its entrypoint looks at `/etc/reframe/config.yaml` for `puid` and `pgid`.
+The server is configured with environment variables. A `.env` file in the working directory is read too.
 
 | Variable | Default | What it sets |
 |---|---|---|
-| `REFRAME_PORT` | `8080` | HTTP port |
-| `REFRAME_LISTEN_ADDR` | `0.0.0.0` | Listen address |
-| `REFRAME_AUTH_USER`, `REFRAME_AUTH_PASS` | | Sign-in for the web interface |
-| `REFRAME_BROWSE_ROOTS` | | Comma-separated directories the server may read and write |
-| `REFRAME_DB_DRIVER` | `sqlite` | `sqlite` or `mysql` |
-| `REFRAME_DB_PATH` | `reframe.db` | SQLite file |
-| `REFRAME_DB_HOST`, `REFRAME_DB_PORT`, `REFRAME_DB_USER`, `REFRAME_DB_PASS`, `REFRAME_DB_NAME` | port `3306` | MariaDB or MySQL |
-| `REFRAME_FFMPEG_PATH` | `ffmpeg` on `PATH` | ffmpeg binary |
-| `REFRAME_ENCODER_TEMP` | `/tmp/reframe` | Temporary files |
-| `REFRAME_ENCODER_WORKERS` | `1` | Jobs run at once (up to 16) |
-| `REFRAME_ENCODER_THREADS` | `0` | Threads per job; `0` leaves it to ffmpeg |
-| `REFRAME_ENCODER_MIN_FREE_GB` | `5` | Free disk space to keep |
-| `REFRAME_WEBHOOK_URL`, `REFRAME_DISCORD_WEBHOOK_URL` | | Notification webhooks |
-| `REFRAME_NTFY_URL`, `REFRAME_NTFY_TOKEN` | | ntfy notifications |
-| `REFRAME_GOTIFY_URL`, `REFRAME_GOTIFY_TOKEN` | | Gotify notifications |
-| `REFRAME_NOTIFY_EVENTS` | `success,skip,failed` | Which results send a notification |
-| `TZ` | | Time zone for the queue's time window |
+| `ADMIN_USERNAME` | `admin` | Sign-in name |
+| `ADMIN_PASSWORD` | none, required | Sign-in password |
+| `AUTH_DISABLED` | `false` | Run with no sign-in at all |
+| `ALLOWED_HOSTS` | none | Host names accepted when there is no sign-in (IP addresses and `localhost` always work) |
+| `TRUST_PROXY` | `false` | Take client addresses from a reverse proxy |
+| `PORT` | `8080` | HTTP port |
+| `MEDIA_ROOTS` | none (`/media` in Docker) | Comma-separated folders Reframe may read and write, besides its own uploads and output |
+| `DATA_DIR` | `./data` (`/data` in Docker) | Database, uploads and converted files |
+| `TEMP_DIR` | `DATA_DIR/tmp` | Working files while converting |
+| `FFMPEG_PATH` | `ffmpeg` | ffmpeg binary |
+| `MAX_UPLOAD_MB` | `4096` | Largest upload |
+| `DB_DRIVER` | `sqlite` | `sqlite` or `mariadb` |
+| `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME` | `127.0.0.1`, `3306`, `reframe`, none, `reframe` | MariaDB connection |
+| `TZ` | `Europe/London` in Docker | Time zone for the queue's time window |
+
+Files at once, CPU cores, free disk space and notifications are set on the Settings page.
+
+Notification addresses and tokens are encrypted with `DATA_DIR/secret.key`. Back that file up with the database.
 
 ## Development
 
-The web interface is built into `internal/httpapi/dist`, which the binary embeds. The server build uses the `server` build tag and needs CGO.
+You need Go, Node and ffmpeg (versions in `mise.toml`), and a C compiler for WebP.
 
 ```bash
-cd frontend && npm ci && npm run build && cd ..
-go run -tags server ./cmd/reframe serve
-go test -tags server ./...
+make setup    # install UI packages and create .env
+make dev      # API on :8080, UI on http://localhost:4200
+make test     # every check the release workflow runs
+make build    # the server binary
+make desktop  # the desktop binary (GTK 3 and WebKitGTK 4.1 headers)
+make docker   # the container image
 ```
 
-## License
+Releases use conventional commits.
+
+## Licence
 
 [GPL-3.0-or-later](LICENSE)

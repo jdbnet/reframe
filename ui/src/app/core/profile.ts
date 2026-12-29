@@ -1,0 +1,31 @@
+import { Kind, Profile } from './types';
+
+export const KINDS: { kind: Kind; label: string; icon: string }[] = [
+  { kind: 'image', label: 'Images', icon: 'lucideImage' },
+  { kind: 'audio', label: 'Audio', icon: 'lucideMusic' },
+  { kind: 'video', label: 'Video', icon: 'lucideFilm' },
+];
+
+export function defaultProfile(): Profile {
+  return {
+    image: { enabled: false, format: 'jpeg', width: 0, height: 0, fitMode: 'fit', preserveAspect: true, quality: 90, skipMatching: false },
+    audio: { enabled: false, codec: 'libmp3lame', bitrate: '320k', container: 'mp3', skipMatching: true, keepOriginalIfLarger: false, customFlags: '' },
+    video: {
+      enabled: false, videoCodec: 'libx265', audioCodec: 'copy', resolution: '', crf: '22', preset: 'medium', tune: '', profile: '',
+      container: 'mkv', keepExtraStreams: true, skipMatching: true, keepOriginalIfLarger: false, customFlags: '',
+    },
+  };
+}
+
+export const AUDIO_CODECS = [
+  { value: 'libmp3lame', label: 'MP3', container: 'mp3', bitrate: '320k' },
+  { value: 'aac', label: 'AAC', container: 'm4a', bitrate: '192k' },
+  { value: 'libopus', label: 'Opus', container: 'opus', bitrate: '128k' },
+  { value: 'libvorbis', label: 'Vorbis', container: 'ogg', bitrate: '192k' },
+  { value: 'flac', label: 'FLAC (lossless)', container: 'flac', bitrate: '' },
+  { value: 'pcm_s16le', label: 'WAV (uncompressed)', container: 'wav', bitrate: '' },
+];
+
+export const PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'];
+/** SVT-AV1 numbers its presets; lower is slower and smaller. */
+export const AV1_PRESETS = ['12', '10', '8', '6', '4', '2'];

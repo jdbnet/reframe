@@ -20,7 +20,7 @@ func BuildAudioArgs(inputPath, outputPath string, opt AudioEncodeOptions) []stri
 
 func buildAudioArgs(inputPath, outputPath string, opt AudioEncodeOptions) []string {
 	opt = NormalizeAudioOptions(opt)
-	args := []string{"-i", inputPath}
+	args := append(inputArgs(), "-i", inputPath)
 	if !hasFlagToken(opt.CustomFlags, "-map") {
 		args = append(args, "-vn", "-map", "0:a:0?")
 	}

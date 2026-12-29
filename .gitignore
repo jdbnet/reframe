@@ -1,5 +1,13 @@
-node_modules/
-*.db
+.env
+/data/
+/media/
 /reframe
 /dist/
+*.db
 cmd/reframe/build/bin/
+.spannercg/
+node_modules/
+ui/.angular/
+ui/dist/*
+!ui/dist/.gitkeep
+ui/.nx/

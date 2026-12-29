@@ -3,7 +3,10 @@
 
 package image
 
-import "strings"
+import (
+	"image/color"
+	"strings"
+)
 
 type Format string
 
@@ -50,3 +53,6 @@ func SameFormat(a, b string) bool {
 	fb, okb := ParseFormat(b)
 	return oka && okb && fa == fb
 }
+
+// Grey is the backdrop for previews of transparent images.
+var Grey = color.Gray{Y: 0x80}

@@ -32,20 +32,12 @@ func buildVideoArgs(inputPath, outputPath string, opt VideoEncodeOptions) []stri
 	if container == "" {
 		container = "mkv"
 	}
-	args := []string{"-i", inputPath}
+	args := append(inputArgs(), "-i", inputPath)
 	args = append(args, extraStreamArgs(container, opt.CustomFlags, opt.KeepExtraStreams)...)
 	if codec != "copy" && opt.TargetResolution != "" {
-		targetHeightStr := strings.TrimRight(strings.ToLower(opt.TargetResolution), "p")
-		targetHeight, err := strconv.Atoi(targetHeightStr)
+		targetHeight, err := strconv.Atoi(strings.TrimRight(strings.ToLower(opt.TargetResolution), "p"))
 		if err == nil && targetHeight > 0 && opt.OriginalHeight > targetHeight {
-			scaleWidth := int((float64(opt.OriginalWidth) / float64(opt.OriginalHeight)) * float64(targetHeight))
-			if scaleWidth%2 != 0 {
-				scaleWidth--
-			}
-			if scaleWidth < 2 {
-				scaleWidth = 2
-			}
-			args = append(args, "-vf", fmt.Sprintf("scale=%d:%d", scaleWidth, targetHeight))
+			args = append(args, "-vf", fmt.Sprintf("scale=-2:%d", targetHeight))
 		}
 	}
 	args = append(args, "-c:v", codec)
@@ -98,6 +90,12 @@ func buildVideoArgs(inputPath, outputPath string, opt VideoEncodeOptions) []stri
 	return append(args, outputPath, "-y")
 }
 
+// inputArgs stop a playlist or similar input from making ffmpeg fetch over the network, and keep
+// its output to warnings plus the progress line.
+func inputArgs() []string {
+	return []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-stats", "-protocol_whitelist", "file,crypto,data"}
+}
+
 func extraStreamArgs(container, customFlags string, keep bool) []string {
 	if !keep || hasFlagToken(customFlags, "-map") {
 		return nil
@@ -120,10 +118,6 @@ func threadFlags(codec string, threads int, customFlags string) []string {
 	case "libx265":
 		if !hasFlagToken(customFlags, "-x265-params") {
 			args = append(args, "-x265-params", fmt.Sprintf("pools=%d", threads))
-		}
-	case "libsvtav1":
-		if !hasFlagToken(customFlags, "-svtav1-params") {
-			args = append(args, "-svtav1-params", fmt.Sprintf("lp=%d", threads))
 		}
 	}
 	return args

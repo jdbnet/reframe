@@ -1,0 +1,149 @@
+<div hlmSidebarWrapper class="bg-sidebar min-h-svh">
+  <hlm-sidebar variant="inset" collapsible="icon">
+    <hlm-sidebar-header>
+      <ul hlmSidebarMenu>
+        <li hlmSidebarMenuItem>
+          <a hlmSidebarMenuButton size="lg" routerLink="/" tooltip="Reframe">
+            <span class="flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg" aria-hidden="true">
+              <app-logo class="size-7" />
+            </span>
+            <span class="grid min-w-0 flex-1 text-left leading-tight">
+              <span class="truncate font-semibold">Reframe</span>
+              <span class="text-muted-foreground truncate text-xs">{{ session.version() }}</span>
+            </span>
+          </a>
+        </li>
+      </ul>
+    </hlm-sidebar-header>
+
+    <hlm-sidebar-content>
+      @for (group of groups; track group.label) {
+        <hlm-sidebar-group>
+          <div hlmSidebarGroupLabel>{{ group.label }}</div>
+          <div hlmSidebarGroupContent>
+            <ul hlmSidebarMenu>
+              @for (item of group.items; track item.to) {
+                <li hlmSidebarMenuItem>
+                  <a
+                    hlmSidebarMenuButton
+                    [routerLink]="item.to"
+                    routerLinkActive
+                    ariaCurrentWhenActive="page"
+                    [routerLinkActiveOptions]="{ exact: item.exact }"
+                    #link="routerLinkActive"
+                    [isActive]="link.isActive"
+                    [tooltip]="item.label"
+                  >
+                    <ng-icon [name]="item.icon" aria-hidden="true" />
+                    <span>{{ item.label }}</span>
+                  </a>
+                </li>
+              }
+            </ul>
+          </div>
+        </hlm-sidebar-group>
+      }
+    </hlm-sidebar-content>
+
+    <hlm-sidebar-footer>
+      <ul hlmSidebarMenu>
+        <li hlmSidebarMenuItem>
+          <button hlmSidebarMenuButton size="lg" type="button" [hlmDropdownMenuTrigger]="userMenu" side="right" align="end" [tooltip]="who()">
+            <span class="bg-sidebar-accent grid size-8 shrink-0 place-items-center rounded-lg text-xs font-semibold" aria-hidden="true">{{ initials() }}</span>
+            <span class="grid min-w-0 flex-1 text-left leading-tight">
+              <span class="truncate font-medium">{{ who() }}</span>
+              <span class="text-muted-foreground truncate text-xs">{{ session.authRequired() ? 'Administrator' : 'Open access' }}</span>
+            </span>
+            <ng-icon name="lucideChevronsUpDown" class="text-muted-foreground ms-auto" aria-hidden="true" />
+          </button>
+        </li>
+      </ul>
+    </hlm-sidebar-footer>
+    <button hlmSidebarRail type="button" aria-label="Toggle sidebar"></button>
+  </hlm-sidebar>
+
+  <main hlmSidebarInset class="h-svh overflow-hidden md:h-[calc(100svh-1rem)]">
+    <header class="flex h-12 shrink-0 items-center gap-2 border-b px-4 lg:px-6">
+      <button hlmSidebarTrigger type="button" class="-ms-1" aria-label="Toggle navigation"></button>
+      <hlm-separator orientation="vertical" class="mx-1 h-4! self-center!" />
+      <nav hlmBreadcrumb class="min-w-0">
+        <ol hlmBreadcrumbList class="flex-nowrap">
+          @if (page.detail()) {
+            <li hlmBreadcrumbItem class="hidden md:inline-flex">
+              <a hlmBreadcrumbLink [link]="section().to">{{ section().label }}</a>
+            </li>
+            <li hlmBreadcrumbSeparator class="hidden md:block"></li>
+            <li hlmBreadcrumbItem class="min-w-0">
+              <h1 hlmBreadcrumbPage class="truncate text-base font-medium">{{ page.detail() }}</h1>
+            </li>
+          } @else {
+            <li hlmBreadcrumbItem>
+              <h1 hlmBreadcrumbPage class="text-base font-medium">{{ section().label }}</h1>
+            </li>
+          }
+        </ol>
+      </nav>
+      <div class="ms-auto flex items-center gap-2">
+        <button type="button" class="border-input bg-background text-muted-foreground hover:bg-muted hidden h-8 w-56 items-center gap-2 rounded-md border px-2.5 text-sm shadow-xs md:flex lg:w-64" (click)="openSearch()">
+          <ng-icon name="lucideSearch" aria-hidden="true" />
+          <span class="flex-1 text-left">Search or jump to…</span>
+          <kbd hlmKbdGroup aria-hidden="true"><kbd hlmKbd>{{ isMac ? '⌘' : 'Ctrl' }}</kbd><kbd hlmKbd>K</kbd></kbd>
+        </button>
+        <button hlmBtn variant="ghost" size="icon-sm" type="button" class="md:hidden" aria-label="Search" (click)="openSearch()"><ng-icon name="lucideSearch" /></button>
+        <button hlmBtn variant="ghost" size="icon-sm" type="button" (click)="appearance.toggle()" [attr.aria-label]="appearance.dark() ? 'Use light theme' : 'Use dark theme'">
+          <ng-icon [name]="appearance.dark() ? 'lucideSun' : 'lucideMoon'" />
+        </button>
+      </div>
+    </header>
+    <ng-scrollbar hlm cdkScrollable class="min-h-0 flex-1 rounded-none">
+      <div class="page-host @container/main p-4 lg:p-6">
+        <router-outlet />
+      </div>
+    </ng-scrollbar>
+  </main>
+</div>
+
+<ng-template #userMenu>
+  <hlm-dropdown-menu class="w-56">
+    <button hlmDropdownMenuItem type="button" (triggered)="appearance.toggle()">
+      <ng-icon [name]="appearance.dark() ? 'lucideSun' : 'lucideMoon'" aria-hidden="true" />
+      {{ appearance.dark() ? 'Light theme' : 'Dark theme' }}
+    </button>
+    <a hlmDropdownMenuItem routerLink="/settings">
+      <ng-icon name="lucideSettings" aria-hidden="true" />
+      Settings
+    </a>
+    @if (session.authRequired()) {
+      <hlm-dropdown-menu-separator />
+      <button hlmDropdownMenuItem type="button" (triggered)="logout()">
+        <ng-icon name="lucideLogOut" aria-hidden="true" />
+        Sign out
+      </button>
+    }
+  </hlm-dropdown-menu>
+</ng-template>
+
+<hlm-command-dialog [state]="searchOpen() ? 'open' : 'closed'" (stateChange)="onSearchState($event)" title="Search" description="Jump to a page">
+  <div hlmCommand [filter]="filter">
+    <hlm-command-input placeholder="Search pages…" />
+    <hlm-command-list>
+      <p *hlmCommandEmptyState hlmCommandEmpty>No results</p>
+      <hlm-command-group>
+        <div hlmCommandGroupLabel>Pages</div>
+        @for (item of groups; track item.label) {
+          @for (link of item.items; track link.to) {
+            <button hlmCommandItem [value]="'Go to ' + link.label" type="button" (selected)="go([link.to])">
+              <ng-icon [name]="link.icon" aria-hidden="true" />
+              {{ link.label }}
+            </button>
+          }
+        }
+      </hlm-command-group>
+    </hlm-command-list>
+    <div class="text-muted-foreground flex items-center gap-4 border-t px-3 py-2 text-xs" aria-hidden="true">
+      <span class="flex items-center gap-1.5"><kbd hlmKbdGroup><kbd hlmKbd>↑</kbd><kbd hlmKbd>↓</kbd></kbd> Navigate</span>
+      <span class="flex items-center gap-1.5"><kbd hlmKbd><ng-icon name="lucideCornerDownLeft" class="text-[0.7rem]" /></kbd> Open</span>
+      <span class="flex items-center gap-1.5"><kbd hlmKbd>Esc</kbd> Close</span>
+    </div>
+  </div>
+</hlm-command-dialog>

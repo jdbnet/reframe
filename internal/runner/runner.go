@@ -1,231 +1,244 @@
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+// Package runner converts one file.
 package runner
 
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
-	"github.com/jdbnet/reframe/internal/db"
 	"github.com/jdbnet/reframe/internal/encoder"
+	"github.com/jdbnet/reframe/internal/files"
 	"github.com/jdbnet/reframe/internal/image"
 	"github.com/jdbnet/reframe/internal/model"
 	"github.com/jdbnet/reframe/internal/output"
-	"github.com/jdbnet/reframe/internal/queue"
+	"github.com/jdbnet/reframe/internal/store"
 )
 
 type Runner struct {
 	FFmpegPath string
 	TempDir    string
-	Threads    int
-	MinFree    int64
+	Sandbox    files.Sandbox
 }
 
-func (r Runner) Run(ctx context.Context, job *db.Job, progress func(float64)) (queue.Result, error) {
+type Limits struct {
+	Cores   int
+	MinFree int64
+}
+
+type Result struct {
+	Skipped    bool
+	Detail     string
+	ResultPath string
+	OutputSize int64
+}
+
+func (r Runner) ffmpeg() string {
+	if r.FFmpegPath == "" {
+		return "ffmpeg"
+	}
+	return r.FFmpegPath
+}
+
+// Skip reports whether the file already matches what was asked for.
+func (r Runner) Skip(path, kind string, sections model.Sections) (bool, string) {
+	bin := encoder.ProbeBin(r.FFmpegPath)
+	switch {
+	case kind == model.KindImage && sections.Image.SkipMatching:
+		skip, detail, err := image.Skip(path, sections.Image)
+		return err == nil && skip, detail
+	case kind == model.KindAudio && sections.Audio.SkipMatching:
+		codec, bps := encoder.ProbeAudioBitrate(bin, path)
+		return encoder.ShouldSkipAudio(codec, bps, sections.Audio.Codec, sections.Audio.Bitrate)
+	case kind == model.KindVideo && sections.Video.SkipMatching:
+		codec, height, _, _ := encoder.ProbeVideo(bin, path)
+		return encoder.ShouldSkipVideo(codec, height, sections.Video.Resolution, sections.Video.VideoCodec)
+	}
+	return false, ""
+}
+
+// Run converts job.SourcePath. It fills in job.OriginalSize and job.Command as it goes.
+func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress func(float64)) (Result, error) {
 	sections, err := job.Sections()
 	if err != nil {
-		return queue.Result{}, err
+		return Result{}, err
 	}
-	info, err := os.Stat(job.SourcePath)
+	// Checked again here: a folder can have become a symlink since the job was queued.
+	source, err := r.Sandbox.Check(job.SourcePath)
 	if err != nil {
-		return queue.Result{}, err
+		return Result{}, err
+	}
+	dest, err := r.Sandbox.Check(job.OutputPath)
+	if err != nil {
+		return Result{}, err
+	}
+	info, err := os.Stat(source)
+	if errors.Is(err, os.ErrNotExist) {
+		return Result{}, errors.New("source file no longer exists")
+	}
+	if err != nil {
+		return Result{}, err
 	}
 	job.OriginalSize = info.Size()
-	outDir := filepath.Dir(job.OutputPath)
-	if err := queue.GuardSpace(r.TempDir, outDir, info.Size(), r.MinFree); err != nil {
-		return queue.Result{}, err
-	}
-	if err := os.MkdirAll(r.TempDir, 0o755); err != nil {
-		return queue.Result{}, err
-	}
-	tempIn := filepath.Join(r.TempDir, fmt.Sprintf("in_%d_%s", job.ID, filepath.Base(job.SourcePath)))
-	if err := copyCtx(ctx, job.SourcePath, tempIn); err != nil {
-		return queue.Result{}, err
-	}
-	defer os.Remove(tempIn)
-
-	ext := filepath.Ext(job.OutputPath)
-	if ext == "" {
-		ext = filepath.Ext(job.SourcePath)
-	}
-	tempOut := filepath.Join(r.TempDir, fmt.Sprintf("out_%d%s", job.ID, ext))
-	defer os.Remove(tempOut)
-
 	if !job.Force {
-		skip, detail, probeErr := r.probeSkip(tempIn, job.Kind, sections)
-		if probeErr == nil && skip {
-			return queue.Result{Skipped: true, Detail: detail}, nil
+		if skip, detail := r.Skip(source, job.Kind, sections); skip {
+			return Result{Skipped: true, Detail: detail}, nil
 		}
 	}
 
+	if err := os.MkdirAll(r.TempDir, 0o700); err != nil {
+		return Result{}, err
+	}
+	if err := guardSpace(r.TempDir, filepath.Dir(dest), info.Size(), limits.MinFree); err != nil {
+		return Result{}, err
+	}
+	work, err := os.MkdirTemp(r.TempDir, "job-*")
+	if err != nil {
+		return Result{}, err
+	}
+	defer os.RemoveAll(work)
+	// Work on a local copy, so a network share is read once.
+	tempIn := filepath.Join(work, "in"+filepath.Ext(source))
+	if err := copyCtx(ctx, source, tempIn); err != nil {
+		return Result{}, err
+	}
+	ext := filepath.Ext(dest)
+	if ext == "" {
+		ext = filepath.Ext(source)
+	}
+	tempOut := filepath.Join(work, "out"+ext)
+
+	var note string
 	switch job.Kind {
 	case model.KindImage:
-		sec := sections.Image
-		skipped, detail, err := image.Apply(tempIn, tempOut, sec)
-		if err != nil {
-			return queue.Result{}, err
-		}
-		if skipped {
-			return queue.Result{Skipped: true, Detail: detail}, nil
-		}
-		progress(100)
+		note, err = image.Apply(tempIn, tempOut, sections.Image)
 	case model.KindAudio:
-		if err := r.encodeAudio(ctx, tempIn, tempOut, sections.Audio, progress); err != nil {
-			return queue.Result{}, err
-		}
+		a := sections.Audio
+		err = r.encode(ctx, job, tempIn, encoder.BuildAudioArgs(tempIn, tempOut, encoder.AudioEncodeOptions{
+			Codec: a.Codec, Bitrate: a.Bitrate, Container: a.Container, CustomFlags: a.CustomFlags, Threads: limits.Cores,
+		}), limits.Cores, progress)
 	case model.KindVideo:
-		if err := r.encodeVideo(ctx, tempIn, tempOut, sections.Video, progress); err != nil {
-			return queue.Result{}, err
-		}
+		_, _, w, h := encoder.ProbeVideo(encoder.ProbeBin(r.FFmpegPath), tempIn)
+		err = r.encode(ctx, job, tempIn, encoder.BuildVideoArgs(tempIn, tempOut, VideoOptions(sections.Video, w, h, limits.Cores)), limits.Cores, progress)
 	default:
-		return queue.Result{}, fmt.Errorf("unsupported file")
+		err = errors.New("unsupported file")
+	}
+	if err != nil {
+		return Result{}, err
 	}
 
-	outInfo, err := os.Stat(tempOut)
+	out, err := os.Stat(tempOut)
 	if err != nil {
-		return queue.Result{}, err
+		return Result{}, err
 	}
-	keepLarger := false
-	if job.Kind == model.KindVideo {
-		keepLarger = sections.Video.KeepOriginalIfLarger
-	}
-	if job.Kind == model.KindAudio {
-		keepLarger = sections.Audio.KeepOriginalIfLarger
-	}
-	if keepLarger && outInfo.Size() >= info.Size() {
-		return queue.Result{Skipped: true, Detail: "Encoded file is not smaller; original kept", OutputSize: outInfo.Size()}, nil
+	keepLarger := (job.Kind == model.KindVideo && sections.Video.KeepOriginalIfLarger) ||
+		(job.Kind == model.KindAudio && sections.Audio.KeepOriginalIfLarger)
+	if keepLarger && out.Size() >= info.Size() {
+		return Result{Skipped: true, Detail: "Encoded file is not smaller, original kept", OutputSize: out.Size()}, nil
 	}
 	if job.Kind != model.KindImage {
 		bin := encoder.ProbeBin(r.FFmpegPath)
-		srcDur := encoder.ProbeDuration(bin, tempIn)
-		outDur := encoder.ProbeDuration(bin, tempOut)
-		if srcDur > 0 && math.Abs(srcDur-outDur) > 5 {
-			return queue.Result{}, fmt.Errorf("output duration %.1fs differs from source %.1fs", outDur, srcDur)
-		}
 		if err := encoder.Validate(bin, tempOut); err != nil {
-			return queue.Result{}, fmt.Errorf("output failed validation: %w", err)
+			return Result{}, fmt.Errorf("output failed validation: %w", err)
+		}
+		in, got := encoder.ProbeDuration(bin, tempIn), encoder.ProbeDuration(bin, tempOut)
+		if in > 0 && math.Abs(in-got) > 5 {
+			return Result{}, fmt.Errorf("output is %.1fs long but the source is %.1fs", got, in)
 		}
 	}
-	if err := output.Publish(tempOut, job.OutputPath, job.SourcePath, job.OutputMode); err != nil {
-		return queue.Result{}, err
-	}
-	finalSize := outInfo.Size()
-	if st, err := os.Stat(job.OutputPath); err == nil {
-		finalSize = st.Size()
-	}
-	return queue.Result{OutputSize: finalSize}, nil
-}
-
-func (r Runner) probeSkip(path, kind string, sections model.Sections) (bool, string, error) {
-	switch kind {
-	case model.KindImage:
-		img, format, err := image.DecodeFile(path)
-		if err != nil {
-			return false, "", err
+	if job.OutputMode == model.ModeOverwrite {
+		now, err := os.Stat(source)
+		if err != nil || now.Size() != info.Size() || !now.ModTime().Equal(info.ModTime()) {
+			return Result{}, errors.New("source file changed while it was being converted, so it was not replaced")
 		}
-		b := img.Bounds()
-		skip, detail := image.ShouldSkip(string(format), b.Dx(), b.Dy(), image.Target{
-			Format: sections.Image.Format, Width: sections.Image.Width, Height: sections.Image.Height,
-			FitMode: sections.Image.FitMode, PreserveAspect: sections.Image.PreserveAspect,
-		})
-		return skip, detail, nil
-	case model.KindAudio:
-		bin := encoder.ProbeBin(r.FFmpegPath)
-		codec, bps := encoder.ProbeAudioBitrate(bin, path)
-		skip, detail := encoder.ShouldSkipAudio(codec, bps, sections.Audio.Codec, sections.Audio.Bitrate)
-		return skip, detail, nil
-	case model.KindVideo:
-		bin := encoder.ProbeBin(r.FFmpegPath)
-		codec, height, _, _ := encoder.ProbeVideo(bin, path)
-		codecName := sections.Video.VideoCodec
-		if codecName == "" {
-			codecName = "libx265"
-		}
-		skip, detail := encoder.ShouldSkipVideo(codec, height, sections.Video.Resolution, codecName)
-		return skip, detail, nil
-	default:
-		return false, "", nil
+	}
+	final, err := output.Publish(tempOut, dest, source, job.OutputMode)
+	if err != nil {
+		return Result{}, err
+	}
+	return Result{ResultPath: final, OutputSize: out.Size(), Detail: note}, nil
+}
+
+// VideoOptions maps a saved section to the ffmpeg argument builder.
+func VideoOptions(v model.VideoSection, width, height, threads int) encoder.VideoEncodeOptions {
+	return encoder.VideoEncodeOptions{
+		TargetResolution: v.Resolution, VideoCodec: v.VideoCodec, AudioCodec: v.AudioCodec,
+		CRF: v.CRF, Preset: v.Preset, Tune: v.Tune, Profile: v.Profile,
+		Container: v.Container, CustomFlags: v.CustomFlags, KeepExtraStreams: v.KeepExtraStreams,
+		OriginalWidth: width, OriginalHeight: height, Threads: threads,
 	}
 }
 
-func (r Runner) encodeVideo(ctx context.Context, in, out string, sec model.VideoSection, progress func(float64)) error {
-	bin := encoder.ProbeBin(r.FFmpegPath)
-	_, _, w, h := encoder.ProbeVideo(bin, in)
-	opt := encoder.VideoEncodeOptions{
-		TargetResolution: sec.Resolution, VideoCodec: sec.VideoCodec, AudioCodec: sec.AudioCodec,
-		CRF: sec.CRF, Preset: sec.Preset, Tune: sec.Tune, Profile: sec.Profile,
-		Container: sec.Container, CustomFlags: sec.CustomFlags,
-		OriginalWidth: w, OriginalHeight: h, KeepExtraStreams: sec.KeepExtraStreams, Threads: r.Threads,
-	}
-	if sec.VideoCodec == "" && sec.Container == "" && sec.CustomFlags == "" {
-		opt.KeepExtraStreams = true
-	}
-	args := encoder.BuildVideoArgs(in, out, opt)
-	return r.runFFmpeg(ctx, bin, in, args, progress)
-}
-
-func (r Runner) encodeAudio(ctx context.Context, in, out string, sec model.AudioSection, progress func(float64)) error {
-	opt := encoder.AudioEncodeOptions{
-		Codec: sec.Codec, Bitrate: sec.Bitrate, Container: sec.Container,
-		CustomFlags: sec.CustomFlags, Threads: r.Threads,
-	}
-	args := encoder.BuildAudioArgs(in, out, opt)
-	return r.runFFmpeg(ctx, encoder.ProbeBin(r.FFmpegPath), in, args, progress)
-}
-
-func (r Runner) runFFmpeg(ctx context.Context, probeBin, input string, args []string, progress func(float64)) error {
-	bin := r.FFmpegPath
-	if bin == "" {
-		bin = "ffmpeg"
-	}
-	cmd := exec.CommandContext(ctx, bin, args...)
+func (r Runner) encode(ctx context.Context, job *store.Job, input string, args []string, cores int, progress func(float64)) error {
+	duration := encoder.ProbeDuration(encoder.ProbeBin(r.FFmpegPath), input)
+	cmd := exec.CommandContext(ctx, r.ffmpeg(), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Ask the whole group to stop, then kill it if it will not.
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
 	}
-	if err := cmd.Start(); err != nil {
+	job.Command = quote(append([]string{r.ffmpeg()}, args...))
+	slog.Info("running ffmpeg", "job", job.ID, "command", job.Command)
+	if err := startOnCores(cmd, cores); err != nil {
 		return err
 	}
-	dur := encoder.ProbeDuration(probeBin, input)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		sc := bufio.NewScanner(stderr)
-		sc.Buffer(make([]byte, 64*1024), 1024*1024)
-		sc.Split(scanCRLF)
-		for sc.Scan() {
-			if pct, ok := encoder.ParseProgress(sc.Text(), dur); ok {
-				progress(pct)
-			}
+	var tail []string
+	sc := bufio.NewScanner(stderr)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	sc.Split(scanCRLF)
+	for sc.Scan() {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" {
+			continue
 		}
-	}()
-	waitErr := cmd.Wait()
-	<-done
+		if pct, ok := encoder.ParseProgress(line, duration); ok {
+			progress(pct)
+			continue
+		}
+		if strings.HasPrefix(line, "frame=") || strings.HasPrefix(line, "size=") {
+			continue
+		}
+		slog.Info("ffmpeg: "+line, "job", job.ID)
+		if tail = append(tail, line); len(tail) > 3 {
+			tail = tail[1:]
+		}
+	}
+	// Drain whatever a very long line left behind, so ffmpeg cannot block on a full pipe.
+	_, _ = io.Copy(io.Discard, stderr)
+	err = cmd.Wait()
 	if ctx.Err() != nil {
-		if cmd.Process != nil {
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-			pid := cmd.Process.Pid
-			go func() {
-				time.Sleep(5 * time.Second)
-				_ = syscall.Kill(-pid, syscall.SIGKILL)
-			}()
-		}
 		return ctx.Err()
 	}
-	if waitErr != nil {
-		return fmt.Errorf("ffmpeg: %w", waitErr)
+	if err != nil {
+		return fmt.Errorf("ffmpeg: %w: %s", err, strings.Join(tail, " / "))
 	}
 	return nil
+}
+
+func quote(args []string) string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		if a == "" || strings.ContainsAny(a, " \t\"'\\$`|&;<>(){}*?[]#~") {
+			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+		out[i] = a
+	}
+	return strings.Join(out, " ")
 }
 
 func scanCRLF(data []byte, atEOF bool) (advance int, token []byte, err error) {
@@ -240,6 +253,18 @@ func scanCRLF(data []byte, atEOF bool) (advance int, token []byte, err error) {
 	return 0, nil, nil
 }
 
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
 func copyCtx(ctx context.Context, src, dst string) error {
 	in, err := os.Open(src)
 	if err != nil {
@@ -250,23 +275,6 @@ func copyCtx(ctx context.Context, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	defer out.Close()
-	buf := make([]byte, 1024*1024)
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		n, rerr := in.Read(buf)
-		if n > 0 {
-			if _, werr := out.Write(buf[:n]); werr != nil {
-				return werr
-			}
-		}
-		if rerr == io.EOF {
-			return nil
-		}
-		if rerr != nil {
-			return rerr
-		}
-	}
+	_, err = io.Copy(out, ctxReader{ctx, in})
+	return errors.Join(err, out.Close())
 }

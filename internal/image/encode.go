@@ -4,8 +4,10 @@
 package image
 
 import (
+	"errors"
 	"fmt"
 	"image"
+	"image/color"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
@@ -36,6 +38,12 @@ func EncodeFile(path string, img image.Image, format Format, opts EncodeOptions)
 	}
 	defer f.Close()
 
+	// JPEG and BMP have no transparency; without this it comes out black.
+	if format == FormatJPEG || format == FormatBMP {
+		white := imaging.New(img.Bounds().Dx(), img.Bounds().Dy(), color.White)
+		img = imaging.Overlay(white, img, image.Point{}, 1)
+	}
+
 	switch format {
 	case FormatPNG:
 		err = png.Encode(f, img)
@@ -58,11 +66,13 @@ func EncodeFile(path string, img image.Image, format Format, opts EncodeOptions)
 		}
 		icons := make([]image.Image, 0, len(sizes))
 		for _, size := range sizes {
-			icons = append(icons, imaging.Resize(img, size, size, imaging.Lanczos))
+			// Pad rather than stretch a picture that is not square.
+			fitted := imaging.Fit(img, size, size, imaging.Lanczos)
+			icons = append(icons, imaging.PasteCenter(imaging.New(size, size, color.Transparent), fitted))
 		}
 		err = ico.EncodeAll(f, icons)
 	default:
 		return fmt.Errorf("encode not implemented for %s", format)
 	}
-	return err
+	return errors.Join(err, f.Close())
 }

@@ -1,0 +1,13 @@
+.git
+.github
+.spannercg
+.env
+data
+media
+dist
+reframe
+cmd/reframe/build/bin
+ui/node_modules
+ui/dist
+ui/.angular
+ui/.nx

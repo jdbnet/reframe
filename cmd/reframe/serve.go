@@ -1,68 +1,62 @@
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build server
+//go:build !desktop
 
 package main
 
 import (
+	"context"
+	"errors"
 	"fmt"
-	"os"
+	"log/slog"
+	"net/http"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/jdbnet/reframe/internal/app"
 	"github.com/jdbnet/reframe/internal/config"
-	"github.com/jdbnet/reframe/internal/db"
-	"github.com/jdbnet/reframe/internal/notify"
+	"github.com/jdbnet/reframe/internal/version"
 )
 
-func run(args []string) int {
-	if len(args) == 0 || args[0] != "serve" {
-		usage()
-		return 2
+func run(args []string) error {
+	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
+		return errors.New("usage: reframe [serve | version]")
 	}
-	configPath := "reframe.yaml"
-	for i := 1; i < len(args); i++ {
-		if args[i] == "--config" && i+1 < len(args) {
-			configPath = args[i+1]
-			i++
-		} else {
-			usage()
-			return 2
-		}
-	}
-	cfg, err := config.Load(configPath)
+	c, err := config.Load()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
-	gdb, err := db.Open(cfg.Database.Driver, cfg.Database.Path, cfg.Database.MySQLDSN())
+	a, err := app.Start(c, nil)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
-	running, err := app.Start(app.Options{
-		Mode: "server", DB: gdb, Listen: config.ListenAddr(cfg),
-		AuthUser: cfg.Auth.Username, AuthPass: cfg.Auth.Password, BrowseRoots: cfg.BrowseRoots,
-		ReadOnlyEngine: true,
-		FFmpegPath:     cfg.Encoder.FFmpegPath, TempDir: cfg.Encoder.TempDir,
-		Workers: cfg.Encoder.Workers, Threads: cfg.Encoder.Threads, MinFreeGB: cfg.Encoder.MinFreeGB,
-		Notifications: notify.Options{
-			Events: cfg.Notifications.Events, WebhookURL: cfg.Notifications.WebhookURL,
-			NtfyURL: cfg.Notifications.Ntfy.URL, NtfyToken: cfg.Notifications.Ntfy.Token,
-			DiscordURL: cfg.Notifications.Discord.WebhookURL,
-			GotifyURL:  cfg.Notifications.Gotify.URL, GotifyToken: cfg.Notifications.Gotify.Token,
-		},
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	defer a.Close()
+
+	srv := &http.Server{
+		Addr:              fmt.Sprintf(":%d", c.Port),
+		Handler:           a.Handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       90 * time.Second,
 	}
-	fmt.Println("reframe listening on", running.URL)
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGINT, syscall.SIGTERM)
-	<-sig
-	running.Close()
-	return 0
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	failed := make(chan error, 1)
+	go func() {
+		slog.Info("listening", "addr", srv.Addr, "version", version.Version, "database", c.DBDriver)
+		failed <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	// Ends the event streams, which would otherwise hold the shutdown open.
+	a.Close()
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = srv.Shutdown(shutdown)
+	return nil
 }

@@ -1,3 +1,5 @@
+//go:build desktop
+
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 

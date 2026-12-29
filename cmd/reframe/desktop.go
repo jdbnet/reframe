@@ -1,75 +1,94 @@
 // Copyright (C) 2026 JDB-NET Limited
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//go:build !server
+//go:build desktop
 
 package main
 
 import (
 	"crypto/rand"
+	_ "embed"
 	"encoding/hex"
-	"fmt"
+	"errors"
+	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 
 	"github.com/jdbnet/reframe/internal/app"
-	"github.com/jdbnet/reframe/internal/db"
+	"github.com/jdbnet/reframe/internal/config"
 	"github.com/jdbnet/reframe/internal/paths"
+	"github.com/jdbnet/reframe/internal/server"
 )
 
-func run(args []string) int {
-	if len(args) > 0 && args[0] == "serve" {
-		fmt.Fprintln(os.Stderr, "this build has no server command")
-		return 2
-	}
+//go:embed build/appicon.png
+var icon []byte
+
+func run(args []string) error {
 	if len(args) > 0 {
-		fmt.Fprintln(os.Stderr, "this build opens the desktop window and has no server command")
-		return 2
+		return errors.New("this build opens the desktop window and takes no commands")
 	}
 	data, err := paths.DataDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
 	cache, err := paths.CacheDir()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
-	gdb, err := db.OpenSQLite(filepath.Join(data, "reframe.db"))
+	ffmpeg := os.Getenv("FFMPEG_PATH")
+	if ffmpeg == "" {
+		ffmpeg = "ffmpeg"
+	}
+	// The window is the only client, so there is no login; a random token keeps others out.
+	c := config.Config{
+		DBDriver: config.SQLite, DataDir: data, TempDir: filepath.Join(cache, "tmp"), FFmpegPath: ffmpeg,
+		AdminUsername: "desktop", AuthDisabled: true, Desktop: true,
+	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+		return err
 	}
 	buf := make([]byte, 32)
-	_, _ = rand.Read(buf)
-	running, err := app.Start(app.Options{
-		Mode: "desktop", DB: gdb, Listen: "127.0.0.1:0", Token: hex.EncodeToString(buf),
-		TempDir: cache, FFmpegPath: "ffmpeg", Workers: 1, MinFreeGB: 5,
-	})
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	if _, err := rand.Read(buf); err != nil {
+		return err
 	}
-	defer running.Close()
+	desktop := &server.Desktop{Token: hex.EncodeToString(buf), Host: listener.Addr().String(), Pick: pick}
+	a, err := app.Start(c, desktop)
+	if err != nil {
+		return err
+	}
+	defer a.Close()
+	srv := &http.Server{Handler: a.Handler, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(listener) }()
+	defer srv.Close()
 
-	dialogs := &Dialogs{}
 	shell := application.New(application.Options{
 		Name:        "Reframe",
-		Description: "Convert images, audio, and video",
-		Services:    []application.Service{application.NewService(dialogs)},
-		OnShutdown:  func() { running.Close() },
+		Icon:        icon,
+		Description: "Convert images, audio and video",
+		OnShutdown:  a.Close,
 	})
 	shell.Window.NewWithOptions(application.WebviewWindowOptions{
 		Title: "Reframe", Width: 1280, Height: 800, MinWidth: 900, MinHeight: 600,
-		URL:              running.URL + "/?token=" + running.Server.Token,
+		URL:              "http://" + desktop.Host + "/?token=" + desktop.Token,
 		BackgroundColour: application.NewRGB(9, 9, 11),
 	})
-	if err := shell.Run(); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	return shell.Run()
+}
+
+// pick opens the system file or folder chooser.
+func pick(directory bool) (string, error) {
+	current := application.Get()
+	if current == nil {
+		return "", errors.New("the window is not ready")
 	}
-	return 0
+	return current.Dialog.OpenFile().
+		SetTitle("Choose").
+		CanChooseFiles(!directory).
+		CanChooseDirectories(directory).
+		PromptForSingleSelection()
 }

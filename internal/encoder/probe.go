@@ -33,7 +33,7 @@ func ProbeField(bin, path string, args ...string) (string, error) {
 	if bin == "" {
 		bin = "ffprobe"
 	}
-	cmdArgs := append([]string{"-v", "error"}, args...)
+	cmdArgs := append([]string{"-v", "error", "-protocol_whitelist", "file,crypto,data"}, args...)
 	cmdArgs = append(cmdArgs, path)
 	cmd := exec.Command(bin, cmdArgs...)
 	var stdout, stderr bytes.Buffer
@@ -53,7 +53,7 @@ func probeRaw(bin, path string, args ...string) (string, error) {
 	if bin == "" {
 		bin = "ffprobe"
 	}
-	cmdArgs := append([]string{"-v", "error"}, args...)
+	cmdArgs := append([]string{"-v", "error", "-protocol_whitelist", "file,crypto,data"}, args...)
 	cmdArgs = append(cmdArgs, path)
 	cmd := exec.Command(bin, cmdArgs...)
 	var stdout bytes.Buffer
