@@ -85,15 +85,19 @@ func Run(ctx context.Context, o Options) error {
 			return fmt.Errorf("%s was not found: %w", bin, err)
 		}
 	}
-	if o.TempDir == "" {
-		cache, err := os.UserCacheDir()
-		if err != nil {
+	switch {
+	case o.TempDir != "":
+		if err := os.MkdirAll(o.TempDir, 0o700); err != nil {
+			return err
+		}
+	default:
+		var scratch bool
+		if o.TempDir, scratch, err = workDir(); err != nil {
 			return fmt.Errorf("set TEMP_DIR: %w", err)
 		}
-		o.TempDir = filepath.Join(cache, "reframe-worker")
-	}
-	if err := os.MkdirAll(o.TempDir, 0o700); err != nil {
-		return err
+		if scratch {
+			defer os.RemoveAll(o.TempDir)
+		}
 	}
 	if o.Poll <= 0 {
 		o.Poll = 5 * time.Second
@@ -141,6 +145,19 @@ func Run(ctx context.Context, o Options) error {
 		}
 	}
 	return nil
+}
+
+// workDir is a folder in the user's cache or, for an account with none, such as a container's,
+// a private one in the system's temporary folder, which is removed on the way out.
+func workDir() (dir string, scratch bool, err error) {
+	if cache, err := os.UserCacheDir(); err == nil {
+		dir = filepath.Join(cache, "reframe-worker")
+		if err := os.MkdirAll(dir, 0o700); err == nil {
+			return dir, false, nil
+		}
+	}
+	dir, err = os.MkdirTemp("", "reframe-worker-*")
+	return dir, true, err
 }
 
 // plan is a job after everything in it has been checked.

@@ -109,7 +109,7 @@ export REFRAME_WORKER_KEY=rfm_...
 reframe worker --server https://reframe.example.com
 ```
 
-`--kinds video` limits what it takes and `--cores 8` limits the CPU it uses. `FFMPEG_PATH` and `TEMP_DIR` are honoured. A worker takes one job at a time. If it stops part way, the job is queued again after about two minutes. To leave all work to workers, set the server's "files at once" numbers to 0.
+`--kinds video` limits what it takes and `--cores 8` limits the CPU it uses. `FFMPEG_PATH` and `TEMP_DIR` are honoured; the working folder needs room for a copy of the file and its result. A worker takes one job at a time. If it stops part way, the job is queued again after about two minutes. To leave all work to workers, set the server's "files at once" numbers to 0.
 
 In Docker, run the same image with `worker --server https://reframe.example.com` as the command, and disable the health check, as a worker serves no web page.
 
