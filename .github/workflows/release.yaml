@@ -160,11 +160,11 @@ jobs:
           name: desktop-linux
           path: desktop-artifacts
 
-      - name: Attach desktop artifacts to release
-        run: |
-          gh release upload "v${VERSION}" desktop-artifacts/* --clobber
-          (cd desktop-artifacts && sha256sum *) > desktop_checksums.txt
-          gh release upload "v${VERSION}" desktop_checksums.txt --clobber
+      # - name: Attach desktop artifacts to release
+      #   run: |
+      #     gh release upload "v${VERSION}" desktop-artifacts/* --clobber
+      #     (cd desktop-artifacts && sha256sum *) > desktop_checksums.txt
+      #     gh release upload "v${VERSION}" desktop_checksums.txt --clobber
 
       - name: Upload to Aptuary
         env:
