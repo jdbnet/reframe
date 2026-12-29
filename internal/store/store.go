@@ -93,10 +93,15 @@ func (s Store) Counts() (pending, processing int, err error) {
 	return
 }
 
-// Claim marks the next waiting job as processing. ok is false when nothing is waiting.
-func (s Store) Claim() (Job, bool, error) {
+// Claim marks the next waiting job of one of the kinds as processing. ok is false when there
+// is none.
+func (s Store) Claim(kinds ...string) (Job, bool, error) {
 	var j Job
-	err := s.DB.Get(&j, `SELECT * FROM jobs WHERE status = ? ORDER BY priority DESC, id LIMIT 1`, model.StatusPending)
+	query, args, err := sqlx.In(`SELECT * FROM jobs WHERE status = ? AND kind IN (?) ORDER BY priority DESC, id LIMIT 1`, model.StatusPending, kinds)
+	if err != nil {
+		return j, false, err
+	}
+	err = s.DB.Get(&j, query, args...)
 	if errors.Is(err, sql.ErrNoRows) {
 		return j, false, nil
 	}
@@ -126,6 +131,15 @@ func (s Store) SaveResult(j Job) error {
 		output_size = :output_size, progress = :progress, detail = :detail, error = :error, command = :command,
 		started_at = :started_at, finished_at = :finished_at WHERE id = :id`, j)
 	return err
+}
+
+// FailedLatest lists jobs that failed and have not been tried again since.
+func (s Store) FailedLatest(limit int) ([]Job, error) {
+	jobs := []Job{}
+	err := s.DB.Select(&jobs, `SELECT * FROM jobs j WHERE status = ? AND NOT EXISTS
+		(SELECT 1 FROM jobs k WHERE k.source_path = j.source_path AND k.id > j.id) ORDER BY id LIMIT ?`,
+		model.StatusFailed, limit)
+	return jobs, err
 }
 
 // ResetProcessing puts interrupted jobs back in the queue.

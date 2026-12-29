@@ -1,9 +1,11 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +126,64 @@ func (s *Server) requeueJob(w http.ResponseWriter, r *http.Request) {
 		_, err := s.d.Jobs.Requeue(id)
 		return err
 	})
+}
+
+// bulkJobs applies one action to several jobs. Jobs that have moved on in the meantime are
+// left alone.
+func (s *Server) bulkJobs(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		IDs    []int64 `json:"ids"`
+		Action string  `json:"action"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	action := map[string]func(int64) error{"cancel": s.d.Queue.Cancel, "bump": s.d.Store.Bump}[body.Action]
+	if action == nil || len(body.IDs) == 0 || len(body.IDs) > 500 {
+		writeError(w, http.StatusBadRequest, "choose up to 500 jobs and an action")
+		return
+	}
+	// Each bump goes to the front, so the last one first keeps their order.
+	if body.Action == "bump" {
+		slices.Reverse(body.IDs)
+	}
+	n := 0
+	for _, id := range body.IDs {
+		err := action(id)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			fail(w, r, err)
+			return
+		}
+		n++
+	}
+	s.changed()
+	writeJSON(w, http.StatusOK, map[string]int{"changed": n})
+}
+
+// retryFailed queues every failed file again. Files that have since gone are passed over.
+func (s *Server) retryFailed(w http.ResponseWriter, r *http.Request) {
+	failed, err := s.d.Store.FailedLatest(2000)
+	if err != nil {
+		serverError(w, r, err)
+		return
+	}
+	n := 0
+	for _, job := range failed {
+		if _, err := s.d.Jobs.Requeue(job.ID); err != nil {
+			var bad settings.Invalid
+			if errors.As(err, &bad) {
+				continue
+			}
+			fail(w, r, err)
+			return
+		}
+		n++
+	}
+	s.changed()
+	writeJSON(w, http.StatusOK, map[string]int{"queued": n})
 }
 
 func (s *Server) putQueue(w http.ResponseWriter, r *http.Request) {
@@ -424,7 +484,7 @@ func (s *Server) getSettings(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) putEngine(w http.ResponseWriter, r *http.Request) {
-	var e settings.Engine
+	e := s.d.Settings.Engine() // anything left out keeps its value
 	if !readJSON(w, r, &e) {
 		return
 	}

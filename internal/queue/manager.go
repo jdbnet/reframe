@@ -38,9 +38,11 @@ type Manager struct {
 
 	mu      sync.Mutex
 	running map[int64]*active
+	batch   []notify.Event // finished, not yet notified
 }
 
 type active struct {
+	kind      string
 	cancel    context.CancelFunc
 	cancelled bool // by the user, as opposed to shutting down
 }
@@ -102,18 +104,36 @@ func (m *Manager) Allowed() (bool, string) {
 	return true, ""
 }
 
+// room lists the kinds of file that have a free lane. Each kind has its own, so a long video
+// does not hold up a folder of photos.
+func (m *Manager) room() []string {
+	engine := m.Settings.Engine()
+	limits := map[string]int{model.KindVideo: engine.Workers, model.KindAudio: engine.AudioWorkers, model.KindImage: engine.ImageWorkers}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, a := range m.running {
+		limits[a.kind]--
+	}
+	var kinds []string
+	for _, kind := range []string{model.KindImage, model.KindAudio, model.KindVideo} {
+		if limits[kind] > 0 {
+			kinds = append(kinds, kind)
+		}
+	}
+	return kinds
+}
+
 func (m *Manager) dispatch() {
+	defer m.settle()
 	for m.ctx.Err() == nil {
 		if ok, _ := m.Allowed(); !ok {
 			return
 		}
-		m.mu.Lock()
-		full := len(m.running) >= m.Settings.Engine().Workers
-		m.mu.Unlock()
-		if full {
+		kinds := m.room()
+		if len(kinds) == 0 {
 			return
 		}
-		job, ok, err := m.Store.Claim()
+		job, ok, err := m.Store.Claim(kinds...)
 		if err != nil {
 			slog.Error("could not take the next job", "err", err)
 		}
@@ -121,12 +141,22 @@ func (m *Manager) dispatch() {
 			return
 		}
 		ctx, cancel := context.WithCancel(m.ctx)
-		a := &active{cancel: cancel}
+		a := &active{kind: job.Kind, cancel: cancel}
 		m.mu.Lock()
 		m.running[job.ID] = a
 		m.mu.Unlock()
 		m.wg.Add(1)
 		go m.run(ctx, job, a)
+	}
+}
+
+// settle notifies once there is nothing left to do for now.
+func (m *Manager) settle() {
+	m.mu.Lock()
+	due := len(m.batch) >= batchLimit || (len(m.running) == 0 && len(m.batch) > 0)
+	m.mu.Unlock()
+	if due && m.ctx.Err() == nil {
+		m.flush()
 	}
 }
 
@@ -154,9 +184,19 @@ func (m *Manager) run(ctx context.Context, job store.Job, a *active) {
 
 	m.mu.Lock()
 	cancelled := a.cancelled
-	delete(m.running, job.ID)
 	m.mu.Unlock()
-	defer m.Trigger()
+	var event *notify.Event
+	// The lane is freed and the result recorded for the notification in one step, so the
+	// dispatcher never sees an idle queue with this job missing from the batch.
+	defer func() {
+		m.mu.Lock()
+		delete(m.running, job.ID)
+		if event != nil {
+			m.batch = append(m.batch, *event)
+		}
+		m.mu.Unlock()
+		m.Trigger()
+	}()
 
 	job.FinishedAt = store.Now()
 	job.ResultPath, job.OutputSize, job.Detail = res.ResultPath, res.OutputSize, res.Detail
@@ -183,16 +223,12 @@ func (m *Manager) run(ctx context.Context, job store.Job, a *active) {
 	}
 	m.Hub.Publish("job", job)
 	if kind != "" {
-		m.notify(job, kind)
+		e := eventFor(job, kind)
+		event = &e
 	}
 }
 
-func (m *Manager) notify(job store.Job, kind string) {
-	opts, err := m.Settings.Notifications()
-	if err != nil {
-		slog.Warn("notifications", "err", err)
-		return
-	}
+func eventFor(job store.Job, kind string) notify.Event {
 	detail := job.Detail
 	if kind == notify.KindFailed {
 		detail = job.Error
@@ -201,11 +237,11 @@ func (m *Manager) notify(job store.Job, kind string) {
 	if kind == notify.KindSuccess {
 		saved = job.OriginalSize - job.OutputSize
 	}
-	notify.Send(opts, notify.Event{
+	return notify.Event{
 		Kind: kind, FilePath: job.SourcePath, MediaType: job.Kind,
 		OriginalSize: job.OriginalSize, EncodedSize: job.OutputSize, SizeSaved: saved,
 		ProcessingTime: float64(job.FinishedAt-job.StartedAt) / 1000, Detail: detail,
-	})
+	}
 }
 
 // Cancel stops a running job or removes a waiting one.

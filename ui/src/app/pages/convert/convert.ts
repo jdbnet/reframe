@@ -7,9 +7,9 @@ import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
 import { HlmProgressImports } from '@spartan-ng/helm/progress';
 import { HlmSkeletonImports } from '@spartan-ng/helm/skeleton';
-import { Api, FileEntry, Listing, OutputMode, Profile, errorMessage } from '../../core/api';
-import { baseName, bytes } from '../../core/format';
-import { KINDS, defaultProfile } from '../../core/profile';
+import { Api, FileEntry, Kind, Listing, OutputMode, Profile, errorMessage } from '../../core/api';
+import { bytes } from '../../core/format';
+import { KINDS, defaultProfile, kindOf } from '../../core/profile';
 import { Session } from '../../core/session';
 import { attempt } from '../../shared/attempt';
 import { Confirm } from '../../shared/confirm';
@@ -20,6 +20,9 @@ import { ProfileForm } from '../../shared/profile-form';
 const PROFILE_KEY = 'reframe-profile';
 /** Keeps a huge folder from making the page crawl. */
 const STEP = 200;
+
+/** A file's type, 'any' for a folder, or empty when it cannot be told from the name. */
+type Holds = Kind | 'any' | '';
 
 @Component({
   selector: 'app-convert',
@@ -36,8 +39,15 @@ export class Convert {
   readonly error = signal('');
   readonly loading = signal(false);
   readonly limit = signal(STEP);
-  /** Path to name, kept while moving between folders. */
-  readonly chosen = signal(new Map<string, string>());
+  /** Chosen paths and what each holds, kept while moving between folders. */
+  readonly chosen = signal(new Map<string, Holds>());
+  /** The types worth offering settings for: those chosen, or all of them before that is known. */
+  readonly offered = computed<Kind[]>(() => {
+    const holds = [...this.chosen().values()];
+    const found = KINDS.map((k) => k.kind).filter((kind) => holds.includes(kind));
+    return found.length && !holds.includes('any') ? found : KINDS.map((k) => k.kind);
+  });
+  readonly nothingOn = computed(() => this.offered().every((kind) => !this.profile()[kind].enabled));
   readonly profile = signal<Profile>(stored());
   readonly mode = signal<OutputMode>('directory');
   readonly dir = signal('');
@@ -78,12 +88,21 @@ export class Convert {
   }
 
   toggle(entry: FileEntry, on: boolean): void {
-    this.chosen.update((current) => {
-      const next = new Map(current);
-      if (on) next.set(entry.path, entry.name);
-      else next.delete(entry.path);
-      return next;
-    });
+    const next = new Map(this.chosen());
+    if (on) next.set(entry.path, entry.dir ? 'any' : entry.kind);
+    else next.delete(entry.path);
+    this.choose(next);
+  }
+
+  /** Switches a type on the first time a file of that type is chosen. */
+  private choose(next: Map<string, Holds>): void {
+    const before = new Set(this.chosen().values());
+    this.chosen.set(next);
+    for (const kind of new Set(next.values())) {
+      if (kind && kind !== 'any' && !before.has(kind)) {
+        this.profile.update((p) => ({ ...p, [kind]: { ...p[kind], enabled: true } }));
+      }
+    }
   }
 
   toggleAll(on: boolean): void {
@@ -136,7 +155,7 @@ export class Convert {
       const { path } = await this.api.pick(directory);
       if (!path) return;
       if (directory) await this.open(path);
-      else this.chosen.update((current) => new Map(current).set(path, baseName(path)));
+      else this.choose(new Map(this.chosen()).set(path, kindOf(path)));
     }, 'Could not open the file chooser');
   }
 
@@ -160,11 +179,7 @@ export class Convert {
     this.uploading.set(0);
     try {
       const { paths } = await this.api.upload([...list], (percent) => this.uploading.set(Math.round(percent)));
-      this.chosen.update((current) => {
-        const next = new Map(current);
-        for (const path of paths) next.set(path, baseName(path));
-        return next;
-      });
+      this.choose(new Map([...this.chosen(), ...paths.map((path): [string, Holds] => [path, kindOf(path)])]));
       toast.success(paths.length === 1 ? 'File uploaded' : `${paths.length} files uploaded`);
       await this.open(this.listing()!.places.uploads);
     } catch (err) {

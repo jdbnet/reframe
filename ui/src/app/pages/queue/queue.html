@@ -28,10 +28,21 @@
   </section>
 
   @if (s.jobs.length) {
+    <div class="flex min-h-8 flex-wrap items-center gap-2 px-3">
+      <label class="flex items-center gap-2 text-sm">
+        <hlm-checkbox [checked]="allSelected()" (checkedChange)="selectAll($event)" />
+        {{ selected().length ? selected().length + ' selected' : 'Select all' }}
+      </label>
+      @if (selected().length) {
+        <button hlmBtn variant="outline" size="sm" type="button" class="ms-auto" (click)="bulk('bump')">Move to front</button>
+        <button hlmBtn variant="outline" size="sm" type="button" (click)="bulk('cancel')">Cancel jobs</button>
+      }
+    </div>
     <ul class="flex flex-col gap-2" aria-label="Queued jobs">
       @for (job of s.jobs; track job.id) {
-        <li>
-          <app-job-row [job]="job">
+        <li class="flex items-start gap-3">
+          <hlm-checkbox class="mt-4" [aria-label]="'Select ' + name(job)" [checked]="selected().includes(job.id)" (checkedChange)="select(job.id, $event)" />
+          <app-job-row class="min-w-0 flex-1" [job]="job">
             @if (job.status === 'pending') {
               <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Move to the front" title="Move to the front" (click)="bump(job)"><ng-icon name="lucideArrowUpToLine" /></button>
             }

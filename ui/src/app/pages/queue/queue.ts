@@ -3,9 +3,11 @@ import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideArrowUpToLine, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX } from '@ng-icons/lucide';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
+import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
 import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmSkeletonImports } from '@spartan-ng/helm/skeleton';
 import { Api, Job, QueueSettings, QueueState, errorMessage } from '../../core/api';
+import { baseName } from '../../core/format';
 import { Live } from '../../core/live';
 import { attempt } from '../../shared/attempt';
 import { Confirm } from '../../shared/confirm';
@@ -14,7 +16,7 @@ import { JobRow } from '../../shared/job-row';
 
 @Component({
   selector: 'app-queue',
-  imports: [Confirm, EmptyState, JobRow, NgIcon, RouterLink, HlmButtonImports, HlmInputImports, HlmSkeletonImports],
+  imports: [Confirm, EmptyState, JobRow, NgIcon, RouterLink, HlmButtonImports, HlmCheckboxImports, HlmInputImports, HlmSkeletonImports],
   providers: [provideIcons({ lucideArrowUpToLine, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX })],
   host: { class: 'flex flex-col gap-6' },
   templateUrl: './queue.html',
@@ -27,6 +29,11 @@ export class Queue {
   readonly error = signal('');
   readonly clearing = signal(false);
   readonly saving = signal(false);
+  private readonly picked = signal<ReadonlySet<number>>(new Set());
+  /** The ticked jobs that are still in the queue. */
+  readonly selected = computed(() => (this.state()?.jobs ?? []).filter((job) => this.picked().has(job.id)).map((job) => job.id));
+  readonly allSelected = computed(() => !!this.state()?.jobs.length && this.selected().length === this.state()!.jobs.length);
+  private timer?: ReturnType<typeof setTimeout>;
   readonly start = linkedSignal(() => this.state()?.queue.windowStart ?? '');
   readonly end = linkedSignal(() => this.state()?.queue.windowEnd ?? '');
   readonly windowChanged = computed(() => {
@@ -45,9 +52,10 @@ export class Queue {
   constructor() {
     const live = inject(Live);
     const destroy = inject(DestroyRef);
-    live.on('queue', () => void this.load(), destroy);
+    live.on('queue', () => this.later(), destroy);
     live.on('open', () => void this.load(), destroy);
-    live.on('job', () => void this.load(), destroy);
+    live.on('job', () => this.later(), destroy);
+    destroy.onDestroy(() => clearTimeout(this.timer));
     live.on(
       'progress',
       ({ id, progress }: { id: number; progress: number }) =>
@@ -68,6 +76,33 @@ export class Queue {
     }
   }
 
+  /** Gathers a burst of changes into one request, without waiting for the burst to end. */
+  private later(): void {
+    this.timer ??= setTimeout(() => {
+      this.timer = undefined;
+      void this.load();
+    }, 500);
+  }
+
+  select(id: number, on: boolean): void {
+    this.picked.update((current) => {
+      const next = new Set(current);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
+  }
+
+  selectAll(on: boolean): void {
+    this.picked.set(new Set(on ? this.state()!.jobs.map((job) => job.id) : []));
+  }
+
+  async bulk(action: 'cancel' | 'bump'): Promise<void> {
+    const ids = this.selected();
+    this.picked.set(new Set());
+    await this.act(() => this.api.bulk(ids, action), 'Could not change those jobs', action === 'cancel' ? 'Removed from the queue' : 'Moved to the front');
+  }
+
   async togglePause(): Promise<void> {
     const queue = this.state()!.queue;
     await this.save({ ...queue, paused: !queue.paused }, queue.paused ? 'Queue resumed' : 'Queue paused');
@@ -82,6 +117,7 @@ export class Queue {
   requeue = (job: Job) => this.act(() => this.api.requeue(job.id), 'Could not queue that file', 'Queued again');
   clear = () => this.act(() => this.api.clearQueue(), 'Could not clear the queue', 'Waiting jobs removed');
 
+  name = (job: Job) => baseName(job.sourcePath);
   value = (event: Event) => (event.target as HTMLInputElement).value;
 
   private async save(queue: QueueSettings, message: string): Promise<void> {

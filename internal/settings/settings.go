@@ -22,7 +22,10 @@ import (
 )
 
 type Engine struct {
-	Workers int `json:"workers"`
+	// Workers is how many videos convert at once; audio and images have their own counts.
+	Workers      int `json:"workers"`
+	AudioWorkers int `json:"audioWorkers"`
+	ImageWorkers int `json:"imageWorkers"`
 	// Cores is how many CPU cores encoding may use between all jobs; 0 means all of them.
 	Cores     int `json:"cores"`
 	MinFreeGB int `json:"minFreeGb"`
@@ -85,14 +88,16 @@ func (s *Store) save(name string, value any) error {
 }
 
 func (s *Store) Engine() Engine {
-	e := Engine{Workers: 1, MinFreeGB: 5}
+	e := Engine{Workers: 1, AudioWorkers: 2, ImageWorkers: 2, MinFreeGB: 5}
 	_ = s.load("engine", &e)
 	return e
 }
 
 func (s *Store) SaveEngine(e Engine) error {
-	if e.Workers < 1 || e.Workers > 16 {
-		return Invalid("workers must be between 1 and 16")
+	for _, n := range []int{e.Workers, e.AudioWorkers, e.ImageWorkers} {
+		if n < 1 || n > 16 {
+			return Invalid("files at once must be between 1 and 16")
+		}
 	}
 	if e.Cores < 0 || e.Cores > 1024 {
 		return Invalid("CPU cores must be 0 (all) or more")

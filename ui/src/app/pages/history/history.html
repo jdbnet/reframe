@@ -14,6 +14,7 @@
     }
   </hlm-native-select>
   @if (data()?.total) {
+    <button hlmBtn variant="outline" type="button" [disabled]="retrying()" (click)="retryFailed()">{{ retrying() ? 'Queuing…' : 'Retry failed' }}</button>
     <button hlmBtn variant="ghost" type="button" (click)="clearing.set(true)">Clear history</button>
   }
 </div>

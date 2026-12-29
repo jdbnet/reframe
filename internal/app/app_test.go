@@ -327,3 +327,58 @@ func TestRejectsUnknownHostWithoutLogin(t *testing.T) {
 		t.Fatalf("got %d", w.Code)
 	}
 }
+
+func TestBulkCancelAndRetryFailed(t *testing.T) {
+	c := start(t)
+	c.must("PUT", "/queue", map[string]any{"paused": true}, nil)
+	for _, name := range []string{"a.png", "b.png"} {
+		if err := os.WriteFile(filepath.Join(c.media, name), []byte("\x89PNG not really"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue := map[string]any{
+		"paths": []string{c.media}, "outputMode": "directory", "outputDir": filepath.Join(c.media, "out"),
+		"profile": map[string]any{"image": map[string]any{"enabled": true, "format": "jpeg"}},
+	}
+	c.must("POST", "/jobs", enqueue, nil)
+	type queue struct {
+		Jobs []struct {
+			ID int64 `json:"id"`
+		} `json:"jobs"`
+		Pending int `json:"pending"`
+	}
+	var q queue
+	c.must("GET", "/jobs", nil, &q)
+	if q.Pending != 2 {
+		t.Fatalf("pending = %d", q.Pending)
+	}
+	c.must("POST", "/jobs/bulk", map[string]any{"ids": []int64{q.Jobs[0].ID}, "action": "cancel"}, nil)
+
+	// The other one fails, because it is not really a picture.
+	c.must("PUT", "/queue", map[string]any{"paused": false}, nil)
+	failed := func() int {
+		var h struct {
+			Total int `json:"total"`
+		}
+		c.must("GET", "/history?status=failed", nil, &h)
+		return h.Total
+	}
+	for deadline := time.Now().Add(10 * time.Second); failed() == 0; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the job did not fail")
+		}
+	}
+	c.must("PUT", "/queue", map[string]any{"paused": true}, nil)
+	var retried struct {
+		Queued int `json:"queued"`
+	}
+	c.must("POST", "/history/retry-failed", nil, &retried)
+	if retried.Queued != 1 {
+		t.Errorf("queued = %d", retried.Queued)
+	}
+	// Trying again does nothing while the retry is still waiting.
+	c.must("POST", "/history/retry-failed", nil, &retried)
+	if retried.Queued != 0 {
+		t.Errorf("queued the same file twice: %d", retried.Queued)
+	}
+}

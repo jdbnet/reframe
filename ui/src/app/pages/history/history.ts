@@ -1,5 +1,6 @@
 import { Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
+import { toast } from '@spartan-ng/brain/sonner';
 import { lucideDownload, lucideHistory, lucideRotateCcw, lucideTrash2 } from '@ng-icons/lucide';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmInputImports } from '@spartan-ng/helm/input';
@@ -33,6 +34,7 @@ export class History {
   readonly query = signal('');
   readonly page = signal(1);
   readonly clearing = signal(false);
+  readonly retrying = signal(false);
   readonly pages = computed(() => Math.max(1, Math.ceil((this.data()?.total ?? 0) / (this.data()?.size || 1))));
   readonly filtered = computed(() => !!(this.status() || this.kind() || this.query()));
   private latest = 0;
@@ -75,6 +77,16 @@ export class History {
 
   async remove(job: Job): Promise<void> {
     if (await attempt(() => this.api.deleteHistory(job.id), 'Could not remove that entry')) await this.load();
+  }
+
+  async retryFailed(): Promise<void> {
+    this.retrying.set(true);
+    await attempt(async () => {
+      const { queued } = await this.api.retryFailed();
+      if (queued) toast.success(queued === 1 ? '1 file queued again' : `${queued} files queued again`);
+      else toast.info('No failed files left to retry');
+    }, 'Could not retry those files');
+    this.retrying.set(false);
   }
 
   async clear(): Promise<void> {

@@ -103,6 +103,8 @@ func New(d Deps) http.Handler {
 			r.Get("/jobs", s.listJobs)
 			r.Post("/jobs", s.createJobs)
 			r.Delete("/jobs", s.clearQueue)
+			r.Post("/jobs/bulk", s.bulkJobs)
+			r.Post("/history/retry-failed", s.retryFailed)
 			r.Post("/jobs/{id}/cancel", s.cancelJob)
 			r.Post("/jobs/{id}/bump", s.bumpJob)
 			r.Post("/jobs/{id}/requeue", s.requeueJob)

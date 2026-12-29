@@ -32,6 +32,8 @@ type Event struct {
 	SizeSaved      int64
 	ProcessingTime float64
 	Detail         string
+	// Headline and Body replace the usual wording, for a summary of several files.
+	Headline, Body string
 }
 
 type Options struct {
@@ -54,6 +56,9 @@ func (o Options) Wants(kind string) bool {
 }
 
 func (e Event) Title() string {
+	if e.Headline != "" {
+		return e.Headline
+	}
 	switch e.Kind {
 	case KindSuccess:
 		if e.SizeSaved > 0 {
@@ -73,6 +78,9 @@ func (e Event) Title() string {
 }
 
 func (e Event) Message() string {
+	if e.Body != "" {
+		return e.Body
+	}
 	var b strings.Builder
 	name := filepath.Base(e.FilePath)
 	if name != "" && name != "." {

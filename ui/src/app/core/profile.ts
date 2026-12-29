@@ -31,3 +31,15 @@ export const AUDIO_CODECS = [
 export const PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow'];
 /** SVT-AV1 numbers its presets; lower is slower and smaller. */
 export const AV1_PRESETS = ['12', '10', '8', '6', '4', '2'];
+
+const EXTENSIONS: Record<Kind, string> = {
+  image: 'jpg jpeg png gif webp bmp ico',
+  audio: 'mp3 m4a aac flac wav ogg opus wma aiff aif',
+  video: 'mkv mp4 avi mov webm m4v ts wmv flv mpeg mpg m2ts',
+};
+
+/** A guess from the name, for files the listing has not described. Empty when unknown. */
+export function kindOf(name: string): Kind | '' {
+  const ext = name.slice(name.lastIndexOf('.') + 1).toLowerCase();
+  return KINDS.find((k) => EXTENSIONS[k.kind].split(' ').includes(ext))?.kind ?? '';
+}

@@ -24,10 +24,24 @@ import { attempt } from '../../shared/attempt';
         @if (error()) {
           <p class="text-danger text-sm" role="alert">{{ error() }}</p>
         }
-        <div hlmField>
-          <label hlmFieldLabel for="workers">Files at once</label>
-          <input hlmInput id="workers" type="number" [formField]="engine.workers" />
-        </div>
+        <fieldset class="grid gap-2">
+          <legend class="mb-2 text-sm font-medium">Files at once</legend>
+          <div class="grid grid-cols-3 gap-3">
+            <div hlmField>
+              <label hlmFieldLabel for="workers">Video</label>
+              <input hlmInput id="workers" type="number" [formField]="engine.workers" />
+            </div>
+            <div hlmField>
+              <label hlmFieldLabel for="audio-workers">Audio</label>
+              <input hlmInput id="audio-workers" type="number" [formField]="engine.audioWorkers" />
+            </div>
+            <div hlmField>
+              <label hlmFieldLabel for="image-workers">Images</label>
+              <input hlmInput id="image-workers" type="number" [formField]="engine.imageWorkers" />
+            </div>
+          </div>
+          <p class="text-muted-foreground text-xs">Each type has its own lane, so a long video does not hold up your photos.</p>
+        </fieldset>
         <div hlmField>
           <label hlmFieldLabel for="cores">CPU cores for encoding</label>
           <hlm-native-select selectId="cores" [value]="'' + model().cores" (valueChange)="setCores($event)">
@@ -51,10 +65,12 @@ import { attempt } from '../../shared/attempt';
 export class EngineCard {
   private readonly api = inject(Api);
 
-  readonly model = signal({ workers: 1, cores: 0, minFreeGb: 1 });
+  readonly model = signal({ workers: 1, audioWorkers: 2, imageWorkers: 2, cores: 0, minFreeGb: 1 });
   readonly engine = form(this.model, (path) => {
-    min(path.workers, 1);
-    max(path.workers, 16);
+    for (const count of [path.workers, path.audioWorkers, path.imageWorkers]) {
+      min(count, 1);
+      max(count, 16);
+    }
     min(path.minFreeGb, 0);
   });
   readonly paths = signal('');

@@ -183,7 +183,10 @@ export interface Listing {
 }
 
 export interface EngineSettings {
+  /** Videos at once; audio and images have their own counts. */
   workers: number;
+  audioWorkers: number;
+  imageWorkers: number;
   /** 0 means all of them. */
   cores: number;
   minFreeGb: number;

@@ -28,6 +28,8 @@ export class Api {
   cancel = (id: number) => this.post(`/jobs/${id}/cancel`);
   bump = (id: number) => this.post(`/jobs/${id}/bump`);
   requeue = (id: number) => this.post(`/jobs/${id}/requeue`);
+  bulk = (ids: number[], action: 'cancel' | 'bump') => this.post<{ changed: number }>('/jobs/bulk', { ids, action });
+  retryFailed = () => this.post<{ queued: number }>('/history/retry-failed');
   preview = (kind: t.Kind, profile: t.Profile) => this.post<{ command: string }>('/preview', { kind, profile });
 
   history = (params: Record<string, string>) => this.get<t.HistoryPage>('/history', params);
