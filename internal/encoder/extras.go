@@ -88,3 +88,17 @@ func OggCover(ctx context.Context, ffmpeg, path string, cover Stream, dst string
 	meta := ";FFMETADATA1\nMETADATA_BLOCK_PICTURE=" + ffmetadataEscape.Replace(base64.StdEncoding.EncodeToString(block)) + "\n"
 	return true, os.WriteFile(dst, []byte(meta), 0o600)
 }
+
+// Still saves one frame as a picture. HDR is tone-mapped so that it looks right on an
+// ordinary screen.
+func Still(in string, at float64, filters []string, hdr bool, out string) []string {
+	args := append([]string{"-nostdin", "-hide_banner", "-loglevel", "error"}, safeInput...)
+	args = append(args, "-ss", strconv.FormatFloat(max(at, 0), 'f', 3, 64), "-i", in)
+	if hdr {
+		filters = append(filters, toneMap...)
+	}
+	if len(filters) > 0 {
+		args = append(args, "-vf", strings.Join(filters, ","))
+	}
+	return append(args, "-map", "0:v:0", "-frames:v", "1", out, "-y")
+}

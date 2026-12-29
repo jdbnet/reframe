@@ -236,6 +236,14 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"command": "ffmpeg " + strings.Join(plan.Args, " ")})
 }
 
+func (s *Server) hardware(w http.ResponseWriter, _ *http.Request) {
+	list := s.d.Hardware.Available()
+	if list == nil {
+		list = []encoder.Hardware{}
+	}
+	writeJSON(w, http.StatusOK, list)
+}
+
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	page, err := strconv.Atoi(q.Get("page"))

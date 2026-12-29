@@ -18,11 +18,14 @@ import (
 
 	"github.com/jdbnet/reframe/internal/auth"
 	"github.com/jdbnet/reframe/internal/config"
+	"github.com/jdbnet/reframe/internal/encoder"
 	"github.com/jdbnet/reframe/internal/events"
 	"github.com/jdbnet/reframe/internal/files"
 	"github.com/jdbnet/reframe/internal/jobs"
 	"github.com/jdbnet/reframe/internal/logbuf"
+	"github.com/jdbnet/reframe/internal/preview"
 	"github.com/jdbnet/reframe/internal/queue"
+	"github.com/jdbnet/reframe/internal/runner"
 	"github.com/jdbnet/reframe/internal/settings"
 	"github.com/jdbnet/reframe/internal/store"
 	"github.com/jdbnet/reframe/internal/watcher"
@@ -52,6 +55,9 @@ type Deps struct {
 	Queue    *queue.Manager
 	Watcher  *watcher.Manager
 	Settings *settings.Store
+	Hardware *encoder.Detector
+	Preview  *preview.Manager
+	Runner   runner.Runner
 	Hub      *events.Hub
 	Logs     *logbuf.Buffer
 	Sandbox  files.Sandbox
@@ -110,6 +116,12 @@ func New(d Deps) http.Handler {
 			r.Post("/jobs/{id}/requeue", s.requeueJob)
 			r.Put("/queue", s.putQueue)
 			r.Post("/preview", s.preview)
+			r.Post("/scan-library", s.scanFolderContents)
+			r.Post("/preview/test", s.startTest)
+			r.Get("/preview/test/{id}", s.getTest)
+			r.Delete("/preview/test/{id}", s.stopTest)
+			r.Get("/preview/test/{id}/{which}", s.testFile)
+			r.Get("/hardware", s.hardware)
 			r.Get("/presets", s.listPresets)
 			r.Post("/presets", s.savePreset)
 			r.Delete("/presets/{id}", s.deletePreset)

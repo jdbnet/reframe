@@ -416,3 +416,66 @@ func TestPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestSampleConversion(t *testing.T) {
+	c := start(t)
+	src := filepath.Join(c.media, "long.mkv")
+	if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:d=40:r=5",
+		"-c:v", "libx264", "-preset", "ultrafast", src).CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	var started struct {
+		ID string `json:"id"`
+	}
+	c.must("POST", "/preview/test", map[string]any{"path": src, "profile": map[string]any{"video": map[string]any{
+		"enabled": true, "videoCodec": "libx264", "audioCodec": "copy", "container": "mkv", "preset": "ultrafast", "crf": "30",
+	}}}, &started)
+	var test struct {
+		Status    string  `json:"status"`
+		Error     string  `json:"error"`
+		Seconds   float64 `json:"seconds"`
+		Estimate  int64   `json:"estimate"`
+		HasBefore bool    `json:"hasBefore"`
+	}
+	for deadline := time.Now().Add(30 * time.Second); test.Status != "done"; time.Sleep(100 * time.Millisecond) {
+		c.must("GET", "/preview/test/"+started.ID, nil, &test)
+		if test.Status == "failed" || time.Now().After(deadline) {
+			t.Fatalf("test %s: %s", test.Status, test.Error)
+		}
+	}
+	if test.Seconds != 30 || test.Estimate <= 0 || !test.HasBefore {
+		t.Errorf("result = %+v", test)
+	}
+	for _, which := range []string{"before", "after"} {
+		if w := c.do("GET", "/preview/test/"+started.ID+"/"+which, nil); w.Code != http.StatusOK || w.Header().Get("Content-Type") != "image/png" {
+			t.Errorf("%s: %d %s", which, w.Code, w.Header().Get("Content-Type"))
+		}
+	}
+	c.must("DELETE", "/preview/test/"+started.ID, nil, nil)
+	if w := c.do("GET", "/preview/test/"+started.ID+"/after", nil); w.Code != http.StatusNotFound {
+		t.Errorf("after deleting: %d", w.Code)
+	}
+}
+
+func TestLibraryScan(t *testing.T) {
+	c := start(t)
+	for _, v := range []struct{ name, codec string }{{"old.mkv", "libx264"}, {"new.mkv", "libx265"}} {
+		if out, err := exec.Command("ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc=s=320x240:d=1:r=5",
+			"-c:v", v.codec, "-preset", "ultrafast", "-x265-params", "log-level=error", filepath.Join(c.media, v.name)).CombinedOutput(); err != nil {
+			t.Fatalf("%v: %s", err, out)
+		}
+	}
+	var report struct {
+		Files       int   `json:"files"`
+		Convert     int   `json:"convert"`
+		Skip        int   `json:"skip"`
+		ConvertSize int64 `json:"convertSize"`
+		Estimate    int64 `json:"estimate"`
+	}
+	c.must("POST", "/scan-library", map[string]any{"path": c.media, "profile": map[string]any{"video": map[string]any{
+		"enabled": true, "videoCodec": "libx265", "audioCodec": "copy", "container": "mkv", "skipMatching": true,
+	}}}, &report)
+	if report.Files != 2 || report.Convert != 1 || report.Skip != 1 || report.Estimate >= report.ConvertSize {
+		t.Errorf("report = %+v", report)
+	}
+}

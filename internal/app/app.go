@@ -14,10 +14,12 @@ import (
 	"github.com/jdbnet/reframe/internal/auth"
 	"github.com/jdbnet/reframe/internal/config"
 	"github.com/jdbnet/reframe/internal/database"
+	"github.com/jdbnet/reframe/internal/encoder"
 	"github.com/jdbnet/reframe/internal/events"
 	"github.com/jdbnet/reframe/internal/files"
 	"github.com/jdbnet/reframe/internal/jobs"
 	"github.com/jdbnet/reframe/internal/logbuf"
+	"github.com/jdbnet/reframe/internal/preview"
 	"github.com/jdbnet/reframe/internal/queue"
 	"github.com/jdbnet/reframe/internal/runner"
 	"github.com/jdbnet/reframe/internal/server"
@@ -73,7 +75,10 @@ func Start(c config.Config, desktop *server.Desktop) (_ *App, err error) {
 	}
 
 	st := store.Store{DB: db}
-	run := runner.Runner{FFmpegPath: c.FFmpegPath, TempDir: c.TempDir, Sandbox: sandbox}
+	hardware := &encoder.Detector{FFmpeg: c.FFmpegPath}
+	// Detection takes a few seconds, so get it done before anyone asks.
+	go hardware.Available()
+	run := runner.Runner{FFmpegPath: c.FFmpegPath, TempDir: c.TempDir, Sandbox: sandbox, Hardware: hardware}
 	svc := jobs.Service{Store: st, Sandbox: sandbox}
 	q := queue.New(st, run, prefs, hub)
 	q.OnDone = func(j store.Job) {
@@ -92,14 +97,16 @@ func Start(c config.Config, desktop *server.Desktop) (_ *App, err error) {
 	if err != nil {
 		return nil, err
 	}
+	tests := &preview.Manager{Runner: run}
+	tests.Clean()
 	if err := q.Start(); err != nil {
 		return nil, err
 	}
 	w.Start()
-	a.close = append(a.close, q.Stop, w.Stop, hub.Close)
+	a.close = append(a.close, q.Stop, w.Stop, hub.Close, tests.Stop)
 	a.Handler = server.New(server.Deps{
 		DB: db, Auth: admin, Config: c, UI: dist, Store: st, Jobs: svc, Queue: q, Watcher: w,
-		Settings: prefs, Hub: hub, Logs: logs, Sandbox: sandbox, Places: places, Desktop: desktop,
+		Settings: prefs, Hardware: hardware, Preview: tests, Runner: run, Hub: hub, Logs: logs, Sandbox: sandbox, Places: places, Desktop: desktop,
 	})
 	return a, nil
 }

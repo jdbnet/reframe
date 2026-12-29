@@ -33,6 +33,11 @@ export class Api {
   presets = () => this.get<t.Preset[]>('/presets');
   savePreset = (name: string, profile: t.Profile) => this.post<t.Preset>('/presets', { name, profile });
   deletePreset = (id: string) => this.delete(`/presets/${id}`);
+  hardware = () => this.get<t.Hardware[]>('/hardware');
+  startTest = (path: string, profile: t.Profile) => this.post<{ id: string }>('/preview/test', { path, profile });
+  getTest = (id: string) => this.get<t.TestConversion>(`/preview/test/${id}`);
+  stopTest = (id: string) => this.delete(`/preview/test/${id}`);
+  scanLibrary = (path: string, profile: t.Profile) => this.post<t.ScanReport>('/scan-library', { path, profile });
   preview = (kind: t.Kind, profile: t.Profile) => this.post<{ command: string }>('/preview', { kind, profile });
 
   history = (params: Record<string, string>) => this.get<t.HistoryPage>('/history', params);

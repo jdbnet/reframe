@@ -72,6 +72,37 @@ export interface Profile {
   video: VideoSettings;
 }
 
+export interface Hardware {
+  backend: string;
+  name: string;
+  codecs: string[];
+}
+
+export interface TestConversion {
+  id: string;
+  kind: Kind;
+  status: 'running' | 'done' | 'failed';
+  progress: number;
+  error: string;
+  originalSize: number;
+  estimate: number;
+  seconds: number;
+  note: string;
+  hasBefore: boolean;
+  hasAfter: boolean;
+}
+
+export interface ScanReport {
+  files: number;
+  convert: number;
+  skip: number;
+  unreadable: number;
+  convertSize: number;
+  estimate: number;
+  truncated: boolean;
+  groups: { kind: Kind; label: string; files: number; size: number }[];
+}
+
 export interface Preset {
   id: string;
   name: string;

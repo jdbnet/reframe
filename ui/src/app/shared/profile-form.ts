@@ -1,4 +1,4 @@
-import { Component, inject, model, input, signal } from '@angular/core';
+import { Component, computed, inject, model, input, signal } from '@angular/core';
 import { NgIcon, provideIcons } from '@ng-icons/core';
 import { lucideFilm, lucideImage, lucideMusic } from '@ng-icons/lucide';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
@@ -6,7 +6,7 @@ import { HlmFieldImports } from '@spartan-ng/helm/field';
 import { HlmInputImports } from '@spartan-ng/helm/input';
 import { HlmNativeSelectImports } from '@spartan-ng/helm/native-select';
 import { HlmSwitchImports } from '@spartan-ng/helm/switch';
-import { Api, Kind, Profile, errorMessage } from '../core/api';
+import { Api, Hardware, Kind, Profile, errorMessage } from '../core/api';
 import { AUDIO_CODECS, AV1_PRESETS, KINDS, PRESETS } from '../core/profile';
 import { LanguagePicker } from './language-picker';
 import { PresetBar } from './preset-bar';
@@ -32,6 +32,18 @@ export class ProfileForm {
   readonly audioCodecs = AUDIO_CODECS;
   readonly presets = PRESETS;
   readonly av1Presets = AV1_PRESETS;
+  readonly hardware = signal<Hardware[]>([]);
+  /** The graphics encoders that can produce the chosen codec. */
+  readonly encoders = computed(() => this.hardware().filter((h) => h.codecs.includes(this.profile().video.videoCodec)));
+
+  constructor() {
+    // Without the list only the processor is offered, which always works.
+    this.api.hardware().then(
+      (list) => this.hardware.set(list),
+      () => undefined,
+    );
+  }
+
   readonly command = signal<{ kind: Kind; text: string } | null>(null);
 
   patch<K extends Kind>(kind: K, changes: Partial<Profile[K]>): void {
@@ -47,7 +59,7 @@ export class ProfileForm {
   videoCodec(value: string): void {
     const av1 = value === 'libsvtav1';
     // Copying the picture cannot change it, so those choices are cleared rather than left hidden.
-    const copied = value === 'copy' ? { resolution: '', fps: 0, hdr: '', deinterlace: false, cropBars: false, targetQuality: 0 } : {};
+    const copied = value === 'copy' ? { hardware: '', resolution: '', fps: 0, hdr: '', deinterlace: false, cropBars: false, targetQuality: 0 } : {};
     this.patch('video', { videoCodec: value, preset: av1 ? '8' : 'medium', crf: av1 ? '35' : value === 'libx264' ? '20' : '22', tune: '', profile: '', ...copied });
   }
 

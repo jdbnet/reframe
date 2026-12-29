@@ -26,6 +26,24 @@ func VideoOptions(v model.VideoSection, threads int) encoder.VideoOptions {
 	}
 }
 
+// useHardware puts the chosen graphics encoder into opt. "auto" falls back to the processor and
+// says so; asking for one by name that is not there is an error.
+func (r Runner) useHardware(choice string, opt *encoder.VideoOptions) (note string, err error) {
+	if choice == "" || opt.Codec == "copy" {
+		return "", nil
+	}
+	if r.Hardware != nil {
+		if h, ok := r.Hardware.Pick(choice, opt.Codec); ok {
+			opt.Backend, opt.Device = h.Backend, h.Device
+			return "", nil
+		}
+	}
+	if choice == "auto" {
+		return "No graphics encoder for this codec, so the processor was used", nil
+	}
+	return "", errors.New("the chosen graphics encoder is not available for this codec")
+}
+
 // AudioOptions maps a saved section to the ffmpeg argument builder.
 func AudioOptions(a model.AudioSection, threads int) encoder.AudioEncodeOptions {
 	return encoder.AudioEncodeOptions{

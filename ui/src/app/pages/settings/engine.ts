@@ -52,6 +52,9 @@ import { attempt } from '../../shared/attempt';
           </hlm-native-select>
           <p hlmFieldDescription>Shared by every file being converted. Applies from the next file that starts.</p>
         </div>
+        <p class="text-muted-foreground text-sm">
+          Graphics encoders: {{ hardware() }}.
+        </p>
         <div hlmField>
           <label hlmFieldLabel for="space">Keep this much disk free (GB)</label>
           <input hlmInput id="space" type="number" [formField]="engine.minFreeGb" />
@@ -74,6 +77,7 @@ export class EngineCard {
     min(path.minFreeGb, 0);
   });
   readonly paths = signal('');
+  readonly hardware = signal('looking…');
   readonly cpuCount = signal(0);
   /** Every count below "all", plus a saved one this machine no longer has. */
   readonly choices = computed(() => {
@@ -87,6 +91,10 @@ export class EngineCard {
 
   constructor() {
     void this.load();
+    this.api.hardware().then(
+      (list) => this.hardware.set(list.map((h) => h.name).join(', ') || 'none found, so the processor does all the work'),
+      () => this.hardware.set('could not be checked'),
+    );
   }
 
   async load(): Promise<void> {

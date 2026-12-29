@@ -34,11 +34,13 @@ func Audio(in, out string, m Media, opt AudioEncodeOptions) (Plan, error) {
 		return Plan{}, fmt.Errorf("the file has no sound")
 	}
 	p := Plan{Args: inputArgs()}
-	p.add(opt.Trim.seek()...)
+	before, after := opt.Trim.seek()
+	p.add(before...)
 	p.add("-i", in)
 	if opt.Metadata != "" {
 		p.add("-f", "ffmetadata", "-i", opt.Metadata)
 	}
+	p.add(after...)
 	p.add("-map", "0:"+itoa(track.Index))
 	cover, hasCover := m.Cover()
 	if hasCover && opt.Cover && CoverContainer(opt.Container) {

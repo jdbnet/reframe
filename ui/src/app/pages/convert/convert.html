@@ -13,6 +13,9 @@
         <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Up one folder" title="Up one folder" (click)="open(listing()?.parent ?? '')"><ng-icon name="lucideCornerLeftUp" /></button>
       }
       <p class="min-w-0 flex-1 basis-40 truncate font-mono text-xs" [title]="listing()?.path ?? ''">{{ listing()?.path || 'Starting points' }}</p>
+      @if (listing()?.path) {
+        <button hlmBtn variant="ghost" size="sm" type="button" title="See what is here and what converting it might save" (click)="scanning.set(true)">Scan folder</button>
+      }
       @if (session.desktop()) {
         <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(false)">Choose file</button>
         <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(true)">Choose folder</button>
@@ -33,7 +36,7 @@
 
     @if (listing(); as l) {
       @if (!l.path) {
-        <ul class="mt-3 grid gap-2 @xl/main:grid-cols-2">
+        <ul class="mt-3 grid grid-cols-1 gap-2 @xl/main:grid-cols-2">
           @for (root of l.roots; track root.path) {
             <li>
               <button type="button" class="hover:bg-muted flex w-full items-center gap-3 rounded-md border p-3 text-left" (click)="open(root.path)">
@@ -111,10 +114,15 @@
       @if (chosen().size && nothingOn()) {
         <p class="text-warning text-sm">Turn on a type above to convert these files.</p>
       }
+      @if (testable()) {
+        <button hlmBtn variant="outline" type="button" (click)="testing.set(true)">Test encode one file</button>
+      }
       <button hlmBtn type="button" [disabled]="!chosen().size || nothingOn() || busy()" (click)="convert()">{{ busy() ? 'Queuing…' : 'Convert' }}</button>
     </div>
   </div>
 </div>
 
+<app-test-dialog [(open)]="testing" [path]="testable()" [profile]="profile()" />
+<app-scan-dialog [(open)]="scanning" [path]="listing()?.path ?? ''" [profile]="profile()" />
 <app-confirm [(open)]="confirming" title="Replace originals?" description="The selected files are replaced by their converted versions. This cannot be undone." action="Replace originals" (confirmed)="convert(true)" />
 <app-confirm [(open)]="deleting" title="Delete file?" [description]="'This permanently deletes ' + (doomed()?.name ?? '') + '.'" (confirmed)="remove()" />

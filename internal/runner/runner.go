@@ -31,6 +31,7 @@ type Runner struct {
 	FFmpegPath string
 	TempDir    string
 	Sandbox    files.Sandbox
+	Hardware   *encoder.Detector
 }
 
 type Limits struct {
@@ -54,21 +55,35 @@ func (r Runner) ffmpeg() string {
 
 // Skip reports whether the file already matches what was asked for.
 func (r Runner) Skip(path, kind string, sections model.Sections) (bool, string) {
-	switch {
-	case kind == model.KindImage && sections.Image.SkipMatching:
+	if kind == model.KindImage {
+		if !sections.Image.SkipMatching {
+			return false, ""
+		}
 		skip, detail, err := image.Skip(path, sections.Image)
 		return err == nil && skip, detail
+	}
+	if (kind == model.KindAudio && !sections.Audio.SkipMatching) || (kind == model.KindVideo && !sections.Video.SkipMatching) {
+		return false, ""
+	}
+	m, err := encoder.Probe(encoder.ProbeBin(r.FFmpegPath), path)
+	if err != nil {
+		return false, ""
+	}
+	return skipMedia(kind, sections, m)
+}
+
+// skipMedia is Skip for a video or track that has already been probed.
+func skipMedia(kind string, sections model.Sections, m encoder.Media) (bool, string) {
+	switch {
 	case kind == model.KindAudio && sections.Audio.SkipMatching:
-		m, err := encoder.Probe(encoder.ProbeBin(r.FFmpegPath), path)
 		track, ok := m.First("audio")
-		if err != nil || !ok || audioChanges(sections.Audio, m) {
+		if !ok || audioChanges(sections.Audio, m) {
 			return false, ""
 		}
 		return encoder.ShouldSkipAudio(track.Codec, track.BitRate, sections.Audio.Codec, sections.Audio.Bitrate)
 	case kind == model.KindVideo && sections.Video.SkipMatching:
-		m, err := encoder.Probe(encoder.ProbeBin(r.FFmpegPath), path)
 		picture, ok := m.Video()
-		if err != nil || !ok || videoChanges(sections.Video, m) {
+		if !ok || videoChanges(sections.Video, m) {
 			return false, ""
 		}
 		return encoder.ShouldSkipVideo(picture, sections.Video.Resolution, sections.Video.VideoCodec)
@@ -191,7 +206,28 @@ func (r Runner) transcode(ctx context.Context, job *store.Job, sections model.Se
 				return "", err
 			}
 		}
+		fallback, herr := r.useHardware(sections.Video.Hardware, &opt)
+		if herr != nil {
+			return "", herr
+		}
+		chosen := ""
+		if target := sections.Video.TargetQuality; target > 0 && opt.Codec != "copy" {
+			// The search takes the first third of the progress bar.
+			opt.CRF, chosen, err = encoder.FindCRF(ctx, r.collect(limits.Cores), bin, in, media, opt, target, filepath.Dir(out),
+				func(done float64) { progress(done * 30) })
+			if err != nil {
+				return "", err
+			}
+			whole := progress
+			progress = func(p float64) { whole(30 + p*0.7) }
+		}
 		plan, err = encoder.Video(in, out, media, opt)
+		if chosen != "" {
+			plan.Notes = append(plan.Notes, chosen)
+		}
+		if fallback != "" {
+			plan.Notes = append(plan.Notes, fallback)
+		}
 	default:
 		err = errors.New("unsupported file")
 	}
@@ -216,11 +252,7 @@ func (r Runner) transcode(ctx context.Context, job *store.Job, sections model.Se
 }
 
 func (r Runner) encode(ctx context.Context, job *store.Job, args []string, duration float64, cores int, progress func(float64)) error {
-	cmd := exec.CommandContext(ctx, r.ffmpeg(), args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Ask the whole group to stop, then kill it if it will not.
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
-	cmd.WaitDelay = 10 * time.Second
+	cmd := r.command(ctx, args)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
@@ -262,6 +294,50 @@ func (r Runner) encode(ctx context.Context, job *store.Job, args []string, durat
 	}
 	return nil
 }
+
+// collect runs ffmpeg to the end and returns what it printed, under the same core limit and
+// cancellation as a conversion.
+func (r Runner) collect(cores int) encoder.Run {
+	return func(ctx context.Context, args []string) (string, error) {
+		cmd := r.command(ctx, args)
+		var out tailBuffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := startOnCores(cmd, cores); err != nil {
+			return "", err
+		}
+		err := cmd.Wait()
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		if err != nil {
+			return "", fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(string(out.last(400))))
+		}
+		return string(out.data), nil
+	}
+}
+
+func (r Runner) command(ctx context.Context, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, r.ffmpeg(), args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Ask the whole group to stop, then kill it if it will not.
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	cmd.WaitDelay = 10 * time.Second
+	return cmd
+}
+
+// tailBuffer keeps the end of a command's output, which is where the results are.
+type tailBuffer struct{ data []byte }
+
+func (b *tailBuffer) Write(p []byte) (int, error) {
+	const limit = 64 << 10
+	b.data = append(b.data, p...)
+	if len(b.data) > limit {
+		b.data = b.data[len(b.data)-limit:]
+	}
+	return len(p), nil
+}
+
+func (b *tailBuffer) last(n int) []byte { return b.data[max(0, len(b.data)-n):] }
 
 func quote(args []string) string {
 	out := make([]string, len(args))

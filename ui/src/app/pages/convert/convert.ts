@@ -16,6 +16,8 @@ import { Confirm } from '../../shared/confirm';
 import { EmptyState } from '../../shared/empty-state';
 import { OutputFields } from '../../shared/output-fields';
 import { ProfileForm } from '../../shared/profile-form';
+import { ScanDialog } from '../../shared/scan-dialog';
+import { TestDialog } from '../../shared/test-dialog';
 
 const PROFILE_KEY = 'reframe-profile';
 /** Keeps a huge folder from making the page crawl. */
@@ -26,7 +28,7 @@ type Holds = Kind | 'any' | '';
 
 @Component({
   selector: 'app-convert',
-  imports: [Confirm, EmptyState, NgIcon, OutputFields, ProfileForm, HlmButtonImports, HlmCheckboxImports, HlmProgressImports, HlmSkeletonImports],
+  imports: [Confirm, EmptyState, NgIcon, OutputFields, ProfileForm, ScanDialog, TestDialog, HlmButtonImports, HlmCheckboxImports, HlmProgressImports, HlmSkeletonImports],
   providers: [provideIcons({ lucideCornerLeftUp, lucideDownload, lucideFile, lucideFilm, lucideFolder, lucideImage, lucideMusic, lucideTrash2, lucideUpload })],
   templateUrl: './convert.html',
 })
@@ -47,6 +49,10 @@ export class Convert {
     const found = KINDS.map((k) => k.kind).filter((kind) => holds.includes(kind));
     return found.length && !holds.includes('any') ? found : KINDS.map((k) => k.kind);
   });
+  /** The file a test encode would use: the first chosen one whose type is switched on. */
+  readonly testable = computed(() => [...this.chosen()].find(([, holds]) => holds && holds !== 'any' && this.profile()[holds].enabled)?.[0] ?? '');
+  readonly testing = signal(false);
+  readonly scanning = signal(false);
   readonly nothingOn = computed(() => this.offered().every((kind) => !this.profile()[kind].enabled));
   readonly profile = signal<Profile>(stored());
   readonly mode = signal<OutputMode>('directory');

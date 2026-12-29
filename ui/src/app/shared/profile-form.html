@@ -147,9 +147,34 @@
                   </hlm-native-select>
                 </div>
                 <div hlmField>
-                  <label hlmFieldLabel [for]="prefix() + 'crf'">CRF (lower is better)</label>
-                  <input hlmInput [id]="prefix() + 'crf'" inputmode="numeric" [value]="video.crf" (input)="patch('video', { crf: value($event) })" />
+                  <label hlmFieldLabel [for]="prefix() + 'target'">Quality</label>
+                  <hlm-native-select [selectId]="prefix() + 'target'" [value]="'' + video.targetQuality" (valueChange)="patch('video', { targetQuality: toNumber($event) })">
+                    <option hlmNativeSelectOption value="0">Fixed CRF</option>
+                    <option hlmNativeSelectOption value="95">Looks the same</option>
+                    <option hlmNativeSelectOption value="93">High</option>
+                    <option hlmNativeSelectOption value="90">Good, smaller</option>
+                  </hlm-native-select>
                 </div>
+                @if (video.targetQuality) {
+                  <p class="text-muted-foreground col-span-2 text-xs">Short samples are encoded first to find the smallest setting that reaches this quality. Each file takes longer.</p>
+                } @else {
+                  <div hlmField class="col-span-2">
+                    <label hlmFieldLabel [for]="prefix() + 'crf'">CRF (lower is better)</label>
+                    <input hlmInput [id]="prefix() + 'crf'" inputmode="numeric" [value]="video.crf" (input)="patch('video', { crf: value($event) })" />
+                  </div>
+                }
+                @if (encoders().length || video.hardware) {
+                  <div hlmField class="col-span-2">
+                    <label hlmFieldLabel [for]="prefix() + 'hardware'">Encode with</label>
+                    <hlm-native-select [selectId]="prefix() + 'hardware'" [value]="video.hardware" (valueChange)="patch('video', { hardware: $event ?? '' })">
+                      <option hlmNativeSelectOption value="">Processor (smallest files)</option>
+                      <option hlmNativeSelectOption value="auto">Graphics card, if it can (fastest)</option>
+                      @for (encoder of encoders(); track encoder.backend) {
+                        <option hlmNativeSelectOption [value]="encoder.backend">{{ encoder.name }}</option>
+                      }
+                    </hlm-native-select>
+                  </div>
+                }
               }
             </div>
             <details class="mt-3">

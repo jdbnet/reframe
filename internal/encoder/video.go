@@ -96,8 +96,10 @@ func Video(in, out string, m Media, o VideoOptions) (Plan, error) {
 			p.add("-init_hw_device", "qsv=hw:hw,child_device="+o.Device)
 		}
 	}
-	p.add(o.Trim.seek()...)
+	before, after := o.Trim.seek()
+	p.add(before...)
 	p.add("-i", in)
+	p.add(after...)
 
 	p.add("-map", "0:"+itoa(picture.Index))
 	p.addAudio(m, o)
@@ -228,8 +230,8 @@ func hardwarePreset(backend, preset string) []string {
 	return nil
 }
 
-func (p *Plan) addPicture(picture Stream, encoder string, o VideoOptions) {
-	var filters []string
+// geometry is what has to be done to the picture before it is encoded.
+func geometry(picture Stream, o VideoOptions) (filters []string, tenBit bool, notes []string) {
 	if o.Deinterlace {
 		filters = append(filters, "bwdif=mode=send_frame:deint=interlaced")
 	}
@@ -252,14 +254,21 @@ func (p *Plan) addPicture(picture Stream, encoder string, o VideoOptions) {
 	// 8-bit H.264 is what players can be relied on to handle, so HDR cannot survive it.
 	toSDR := hdr && (o.ToSDR || o.Codec == "libx264")
 	if toSDR {
-		filters = append(filters, "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
-			"tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p")
-		p.note("HDR converted to standard range")
+		filters = append(filters, toneMap...)
+		notes = append(notes, "HDR converted to standard range")
 	}
 	if picture.DolbyVision {
-		p.note("Dolby Vision information is not carried over")
+		notes = append(notes, "Dolby Vision information is not carried over")
 	}
-	tenBit := !toSDR && o.Codec != "libx264" && (hdr || strings.Contains(picture.PixFmt, "10"))
+	return filters, !toSDR && o.Codec != "libx264" && (hdr || strings.Contains(picture.PixFmt, "10")), notes
+}
+
+var toneMap = []string{"zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
+	"tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"}
+
+func (p *Plan) addPicture(picture Stream, encoder string, o VideoOptions) {
+	filters, tenBit, notes := geometry(picture, o)
+	p.Notes = append(p.Notes, notes...)
 	format := "yuv420p"
 	if tenBit {
 		format = "p010le"

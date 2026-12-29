@@ -40,15 +40,23 @@ func (t Trim) Length(duration float64) float64 {
 	return max(end-t.Start, 0)
 }
 
-func (t Trim) seek() []string {
-	var args []string
+// seek returns the options that go before and after the input. Seeking the input jumps to a
+// keyframe, so copied tracks would start early; it lands a little short and the output options
+// cut the rest exactly.
+func (t Trim) seek() (before, after []string) {
+	const runUp = 30.0
+	format := func(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
+	jump := max(t.Start-runUp, 0)
+	if jump > 0 {
+		before = []string{"-ss", format(jump)}
+	}
 	if t.Start > 0 {
-		args = append(args, "-ss", strconv.FormatFloat(t.Start, 'f', 3, 64))
+		after = []string{"-ss", format(t.Start - jump)}
 	}
 	if t.End > 0 {
-		args = append(args, "-to", strconv.FormatFloat(t.End, 'f', 3, 64))
+		after = append(after, "-t", format(max(t.End-t.Start, 0)))
 	}
-	return args
+	return before, after
 }
 
 const loudnorm = "loudnorm=I=-16:TP=-1.5:LRA=11"

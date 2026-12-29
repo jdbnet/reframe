@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jdbnet/reframe/internal/encoder"
@@ -141,6 +142,43 @@ func TestUnknownSettingsNeverReachFFmpeg(t *testing.T) {
 	for _, a := range p.Args {
 		if a == "-attach" {
 			t.Fatal("unknown setting reached ffmpeg")
+		}
+	}
+}
+
+func TestTargetQualityPicksACRF(t *testing.T) {
+	needFFmpeg(t)
+	src := filepath.Join(t.TempDir(), "in.mkv")
+	ffmpeg(t, "-f", "lavfi", "-i", "testsrc2=s=640x360:d=4:r=25", "-c:v", "libx264", "-qp", "0", "-preset", "ultrafast", src)
+	s := video("")
+	s.Video.SkipMatching, s.Video.TargetQuality = false, 93
+	_, res := convert(t, src, model.KindVideo, s)
+	if !strings.Contains(res.Detail, "chosen (") {
+		t.Errorf("detail = %q", res.Detail)
+	}
+	t.Log(res.Detail)
+}
+
+// Copied sound used to start at an earlier keyframe than the picture.
+func TestTrimWithCopiedAudio(t *testing.T) {
+	needFFmpeg(t)
+	src := filepath.Join(t.TempDir(), "in.mp4")
+	ffmpeg(t, "-f", "lavfi", "-i", "testsrc=s=320x240:d=90:r=10", "-f", "lavfi", "-i", "sine=d=90",
+		"-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-c:a", "aac", src)
+	for _, codec := range []string{"libx264", "copy"} {
+		s := video("")
+		s.Video.VideoCodec, s.Video.SkipMatching, s.Video.TrimStart, s.Video.TrimEnd = codec, false, "0:45", "1:05"
+		if codec == "copy" {
+			s.Video.Preset, s.Video.CRF = "", ""
+		}
+		m, _ := convert(t, src, model.KindVideo, s)
+		// Copied video can only be cut at a keyframe.
+		limit := 21.0
+		if codec == "copy" {
+			limit = 46
+		}
+		if m.Duration < 19.5 || m.Duration > limit {
+			t.Errorf("%s: duration = %v", codec, m.Duration)
 		}
 	}
 }
