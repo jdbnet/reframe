@@ -393,8 +393,9 @@ func (r Runner) collect(cores int) encoder.Run {
 func command(ctx context.Context, name string, args []string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	// Ask the whole group to stop, then kill it if it will not.
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }
+	// Killed outright: the output of a stopped job is thrown away, so letting ffmpeg finish
+	// writing it only delays the cancel.
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = 10 * time.Second
 	return cmd
 }
