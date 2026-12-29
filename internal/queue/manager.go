@@ -42,7 +42,9 @@ type Manager struct {
 }
 
 type active struct {
-	kind      string
+	kind string
+	// remote is set while another machine has the job.
+	remote    *lease
 	cancel    context.CancelFunc
 	cancelled bool // by the user, as opposed to shutting down
 }
@@ -112,7 +114,9 @@ func (m *Manager) room() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, a := range m.running {
-		limits[a.kind]--
+		if a.remote == nil {
+			limits[a.kind]--
+		}
 	}
 	var kinds []string
 	for _, kind := range []string{model.KindImage, model.KindAudio, model.KindVideo} {
@@ -124,6 +128,7 @@ func (m *Manager) room() []string {
 }
 
 func (m *Manager) dispatch() {
+	m.reap()
 	defer m.settle()
 	for m.ctx.Err() == nil {
 		if ok, _ := m.Allowed(); !ok {
@@ -182,6 +187,11 @@ func (m *Manager) run(ctx context.Context, job store.Job, a *active) {
 		}
 	})
 
+	m.record(job, a, res, err)
+}
+
+// record saves how a job ended and frees its lane.
+func (m *Manager) record(job store.Job, a *active, res runner.Result, err error) {
 	m.mu.Lock()
 	cancelled := a.cancelled
 	m.mu.Unlock()
@@ -248,11 +258,17 @@ func eventFor(job store.Job, kind string) notify.Event {
 func (m *Manager) Cancel(id int64) error {
 	m.mu.Lock()
 	a, ok := m.running[id]
+	var away *lease
 	if ok {
 		a.cancelled = true
 		a.cancel()
+		away = a.remote
 	}
 	m.mu.Unlock()
+	// Another machine finds out when it next reports, so the job is ended here.
+	if away != nil && !away.receiving {
+		m.record(away.job, a, runner.Result{}, context.Canceled)
+	}
 	if ok {
 		return nil
 	}

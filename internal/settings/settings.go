@@ -95,8 +95,8 @@ func (s *Store) Engine() Engine {
 
 func (s *Store) SaveEngine(e Engine) error {
 	for _, n := range []int{e.Workers, e.AudioWorkers, e.ImageWorkers} {
-		if n < 1 || n > 16 {
-			return Invalid("files at once must be between 1 and 16")
+		if n < 0 || n > 16 {
+			return Invalid("files at once must be between 0 and 16")
 		}
 	}
 	if e.Cores < 0 || e.Cores > 1024 {

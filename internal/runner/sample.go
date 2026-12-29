@@ -67,7 +67,7 @@ func (r Runner) Sample(ctx context.Context, source, kind string, sections model.
 		}
 	}
 
-	if out.Note, err = r.transcode(ctx, job, sections, source, converted, limits, progress); err != nil {
+	if out.Note, err = r.Transcode(ctx, job, sections, source, converted, limits, progress); err != nil {
 		return Sample{}, err
 	}
 	done, err := os.Stat(converted)

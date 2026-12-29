@@ -100,6 +100,16 @@ func New(d Deps) http.Handler {
 		r.Post("/auth/logout", s.logout)
 		r.Get("/appearance", s.getAppearance)
 
+		// Workers sign in with their own kind of key.
+		r.Route("/worker", func(r chi.Router) {
+			r.Use(s.requireWorker)
+			r.Post("/claim", s.workerClaim)
+			r.Get("/jobs/{id}/source", s.workerSource)
+			r.Post("/jobs/{id}/progress", s.workerProgress)
+			r.Post("/jobs/{id}/fail", s.workerFail)
+			r.Put("/jobs/{id}/result", s.workerResult)
+		})
+
 		// Everything else needs a session. Add your endpoints here.
 		r.Group(func(r chi.Router) {
 			r.Use(s.requireAuth)
@@ -151,6 +161,9 @@ func New(d Deps) http.Handler {
 			r.Put("/settings/notifications", s.putNotifications)
 
 			r.Post("/desktop/pick", s.pick)
+			r.Get("/api-keys", s.listKeys)
+			r.Post("/api-keys", s.createKey)
+			r.Delete("/api-keys/{id}", s.deleteKey)
 		})
 	})
 
@@ -164,16 +177,6 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
-}
-
-func (s *Server) requireAuth(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.auth.User(r); !ok {
-			writeError(w, http.StatusUnauthorized, "not signed in")
-			return
-		}
-		next.ServeHTTP(w, r)
-	})
 }
 
 // knownHost stops DNS rebinding when there is no login: a rebound page arrives under its own

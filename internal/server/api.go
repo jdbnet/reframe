@@ -76,6 +76,10 @@ func (s *Server) createJobs(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &req) {
 		return
 	}
+	if _, ok := apiKey(r); ok && req.OutputMode == model.ModeOverwrite {
+		writeError(w, http.StatusForbidden, "API keys cannot replace originals")
+		return
+	}
 	n, err := s.d.Jobs.Enqueue(req)
 	if err != nil {
 		fail(w, r, err)
