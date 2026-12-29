@@ -9,11 +9,12 @@ import { HlmSwitchImports } from '@spartan-ng/helm/switch';
 import { Api, Kind, Profile, errorMessage } from '../core/api';
 import { AUDIO_CODECS, AV1_PRESETS, KINDS, PRESETS } from '../core/profile';
 import { LanguagePicker } from './language-picker';
+import { PresetBar } from './preset-bar';
 
 /** The conversion settings used by one-off jobs and watch folders. */
 @Component({
   selector: 'app-profile-form',
-  imports: [NgIcon, LanguagePicker, HlmButtonImports, HlmFieldImports, HlmInputImports, HlmNativeSelectImports, HlmSwitchImports],
+  imports: [NgIcon, LanguagePicker, PresetBar, HlmButtonImports, HlmFieldImports, HlmInputImports, HlmNativeSelectImports, HlmSwitchImports],
   providers: [provideIcons({ lucideFilm, lucideImage, lucideMusic })],
   host: { class: 'flex flex-col gap-4' },
   templateUrl: './profile-form.html',

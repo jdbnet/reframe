@@ -1,3 +1,4 @@
+<app-preset-bar [(profile)]="profile" />
 @for (item of meta; track item.kind) {
   @if (kinds().includes(item.kind)) {
     <fieldset class="bg-card rounded-lg border p-4">

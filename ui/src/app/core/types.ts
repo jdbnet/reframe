@@ -72,6 +72,13 @@ export interface Profile {
   video: VideoSettings;
 }
 
+export interface Preset {
+  id: string;
+  name: string;
+  builtIn: boolean;
+  profile: Profile;
+}
+
 export interface Job {
   id: number;
   kind: Kind;

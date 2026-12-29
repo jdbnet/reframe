@@ -110,6 +110,9 @@ func New(d Deps) http.Handler {
 			r.Post("/jobs/{id}/requeue", s.requeueJob)
 			r.Put("/queue", s.putQueue)
 			r.Post("/preview", s.preview)
+			r.Get("/presets", s.listPresets)
+			r.Post("/presets", s.savePreset)
+			r.Delete("/presets/{id}", s.deletePreset)
 
 			r.Get("/history", s.history)
 			r.Delete("/history", s.clearHistory)

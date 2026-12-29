@@ -30,6 +30,9 @@ export class Api {
   requeue = (id: number) => this.post(`/jobs/${id}/requeue`);
   bulk = (ids: number[], action: 'cancel' | 'bump') => this.post<{ changed: number }>('/jobs/bulk', { ids, action });
   retryFailed = () => this.post<{ queued: number }>('/history/retry-failed');
+  presets = () => this.get<t.Preset[]>('/presets');
+  savePreset = (name: string, profile: t.Profile) => this.post<t.Preset>('/presets', { name, profile });
+  deletePreset = (id: string) => this.delete(`/presets/${id}`);
   preview = (kind: t.Kind, profile: t.Profile) => this.post<{ command: string }>('/preview', { kind, profile });
 
   history = (params: Record<string, string>) => this.get<t.HistoryPage>('/history', params);

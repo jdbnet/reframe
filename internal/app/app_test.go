@@ -382,3 +382,37 @@ func TestBulkCancelAndRetryFailed(t *testing.T) {
 		t.Errorf("queued the same file twice: %d", retried.Queued)
 	}
 }
+
+func TestPresets(t *testing.T) {
+	c := start(t)
+	type preset struct {
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		BuiltIn bool   `json:"builtIn"`
+	}
+	profile := map[string]any{"image": map[string]any{"enabled": true, "format": "webp"}}
+	var saved preset
+	c.must("POST", "/presets", map[string]any{"name": " Mine ", "profile": profile}, &saved)
+	c.must("POST", "/presets", map[string]any{"name": "mine", "profile": profile}, nil)
+	var list []preset
+	c.must("GET", "/presets", nil, &list)
+	own := 0
+	for _, p := range list {
+		if !p.BuiltIn {
+			own++
+		}
+	}
+	if own != 1 || len(list) < 2 {
+		t.Errorf("saved %d of %d presets", own, len(list))
+	}
+	if w := c.do("POST", "/presets", map[string]any{"name": "", "profile": profile}); w.Code != http.StatusBadRequest {
+		t.Errorf("unnamed preset: %d", w.Code)
+	}
+	c.must("DELETE", "/presets/"+saved.ID, nil, nil)
+	c.must("GET", "/presets", nil, &list)
+	for _, p := range list {
+		if !p.BuiltIn {
+			t.Errorf("%s was not deleted", p.Name)
+		}
+	}
+}
