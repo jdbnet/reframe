@@ -24,10 +24,11 @@ Reframe brings GoImage and GoEncode together. Pick files for a one-off conversio
 - **Target quality**: ask for a visual quality score and Reframe finds the setting that reaches it.
 - **Test encodes**: convert a short sample and compare it before committing to the whole file.
 - **Presets**, built in or saved from your own settings.
-- **Watch folders** that wait for a file to stop changing before touching it, and a **library scan** that estimates what a folder could save.
+- **Watch folders**, set up step by step, that wait for a file to stop changing before touching it, and a **library scan** that estimates what a folder could save.
 - **Queue controls**: a lane each for video, audio and images, pause, a daily time window, move to the front, cancel and retry.
 - **A CPU limit**: choose how many cores encoding may use.
 - **Remote workers** that take jobs from another machine, and a **command line client**.
+- **Progress in the browser tab**, so a long encode can be watched from elsewhere.
 - **History, reports and live logs**, including the ffmpeg command for each job.
 - **Uploads and downloads** in the browser.
 - **Notifications** to Gotify, ntfy, Discord or a webhook.
@@ -41,15 +42,21 @@ Originals are only replaced when you ask for it and confirm, and only once the n
       <br /><sub>Convert</sub>
     </td>
     <td width="50%" align="center">
-      <a href="img/screenshots/folders.png"><img src="img/screenshots/folders.png" alt="Watch folders" /></a>
-      <br /><sub>Watch folders</sub>
+      <a href="img/screenshots/wizard.png"><img src="img/screenshots/wizard.png" alt="Setting up a watch folder, one step at a time" /></a>
+      <br /><sub>New watch folder</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" align="center">
+      <a href="img/screenshots/folders.png"><img src="img/screenshots/folders.png" alt="Watch folders" /></a>
+      <br /><sub>Watch folders</sub>
+    </td>
+    <td width="50%" align="center">
       <a href="img/screenshots/reports.png"><img src="img/screenshots/reports.png" alt="Reports of space saved" /></a>
       <br /><sub>Reports</sub>
     </td>
+  </tr>
+  <tr>
     <td width="50%" align="center">
       <a href="img/screenshots/settings.png"><img src="img/screenshots/settings.png" alt="Settings" /></a>
       <br /><sub>Settings</sub>
