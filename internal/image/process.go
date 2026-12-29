@@ -36,9 +36,29 @@ func Skip(path string, sec model.ImageSection) (bool, string, error) {
 
 // Apply decodes, optionally resizes, and writes the image. The note says what was lost, if anything.
 func Apply(srcPath, dstPath string, sec model.ImageSection) (note string, err error) {
-	img, format, err := DecodeFile(srcPath)
+	return ApplyWith(runTool, srcPath, dstPath, sec)
+}
+
+// ApplyWith is Apply with the caller running any outside programs.
+func ApplyWith(run Tool, srcPath, dstPath string, sec model.ImageSection) (note string, err error) {
+	format, _, err := Info(srcPath)
 	if err != nil {
 		return "", err
+	}
+	if isHeif(format) {
+		png, done, err := unpack(run, srcPath)
+		if err != nil {
+			return "", err
+		}
+		defer done()
+		srcPath = png
+	}
+	img, decoded, err := DecodeFile(srcPath)
+	if err != nil {
+		return "", err
+	}
+	if !isHeif(format) {
+		format = decoded
 	}
 	outFmt := format
 	if sec.Format != "" {
@@ -64,7 +84,13 @@ func Apply(srcPath, dstPath string, sec model.ImageSection) (note string, err er
 	if sec.Quality > 0 {
 		opts.JPEGQuality = sec.Quality
 	}
-	if err := EncodeFile(dstPath, resize(img, sec), outFmt, opts); err != nil {
+	// HEIC and AVIF are written as a PNG first, then packed.
+	target, written := dstPath, outFmt
+	if isHeif(outFmt) {
+		target, written = dstPath+".png", FormatPNG
+		defer os.Remove(target)
+	}
+	if err := EncodeFile(target, resize(img, sec), written, opts); err != nil {
 		return "", err
 	}
 	meta := ReadMetadata(srcPath)
@@ -73,9 +99,14 @@ func Apply(srcPath, dstPath string, sec model.ImageSection) (note string, err er
 			note = join(note, "Damaged photo details were left out")
 		}
 	}
-	held, err := WriteMetadata(dstPath, outFmt, meta)
+	held, err := WriteMetadata(target, written, meta)
 	if err != nil {
 		return "", err
+	}
+	if isHeif(outFmt) {
+		if err := fromPNG(run, target, dstPath, outFmt, opts.JPEGQuality); err != nil {
+			return "", err
+		}
 	}
 	if !held {
 		note = join(note, "Photo details and colour profile cannot be kept in "+string(outFmt))

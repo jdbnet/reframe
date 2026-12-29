@@ -11,7 +11,16 @@ services:
     volumes:
       - data:/data
       - ./media:/media
+    # To encode on an Intel or AMD graphics chip, pass it through and add the group that owns
+    # it (find the number with: stat -c %g /dev/dri/renderD128).
+    # devices:
+    #   - /dev/dri:/dev/dri
+    # group_add:
+    #   - "989"
+    # For NVIDIA, install the NVIDIA Container Toolkit and use these instead.
+    # gpus: all
     environment:
+      # NVIDIA_DRIVER_CAPABILITIES: compute,video,utility
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       # To use MariaDB instead of the SQLite file in /data:

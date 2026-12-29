@@ -136,7 +136,7 @@ func audioEstimate(a model.AudioSection, m encoder.Media, size int64) int64 {
 	return int64(length * bps / 8)
 }
 
-var typicalImage = map[string]float64{"jpeg": 1, "webp": 0.7, "avif": 0.5, "png": 4, "bmp": 12, "gif": 2, "ico": 4}
+var typicalImage = map[string]float64{"jpeg": 1, "webp": 0.7, "avif": 0.5, "heic": 0.5, "png": 4, "bmp": 12, "gif": 2, "ico": 4}
 
 func imageRatio(format string, width, height int, s model.ImageSection) float64 {
 	to := s.Format

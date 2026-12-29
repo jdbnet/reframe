@@ -20,7 +20,7 @@
         <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(false)">Choose file</button>
         <button hlmBtn variant="outline" size="sm" type="button" (click)="pick(true)">Choose folder</button>
       } @else if (canUpload()) {
-        <input #file type="file" multiple accept="image/*,audio/*,video/*,.mkv,.flac,.opus,.m4a,.ico" class="hidden" (change)="picked(file)" />
+        <input #file type="file" multiple accept="image/*,audio/*,video/*,.mkv,.flac,.opus,.m4a,.ico,.heic,.heif,.avif" class="hidden" (change)="picked(file)" />
         <button hlmBtn variant="outline" size="sm" type="button" [disabled]="uploading() !== null" (click)="file.click()">
           <ng-icon name="lucideUpload" aria-hidden="true" />{{ uploading() === null ? 'Upload' : 'Uploading…' }}
         </button>

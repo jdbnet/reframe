@@ -41,6 +41,10 @@ func Info(path string) (Format, image.Config, error) {
 	if err != nil {
 		return "", image.Config{}, fmt.Errorf("not a supported image: %w", err)
 	}
+	// The size of these is only known once unpacked.
+	if isHeif(format) {
+		return format, image.Config{}, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", image.Config{}, err
@@ -58,6 +62,15 @@ func DecodeFile(path string) (image.Image, Format, error) {
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
 		return nil, "", fmt.Errorf("image is too large (%dx%d)", cfg.Width, cfg.Height)
+	}
+	if isHeif(format) {
+		png, done, err := unpack(runTool, path)
+		if err != nil {
+			return nil, "", err
+		}
+		defer done()
+		img, _, err := DecodeFile(png)
+		return img, format, err
 	}
 	f, err := os.Open(path)
 	if err != nil {

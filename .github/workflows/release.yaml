@@ -61,7 +61,7 @@ jobs:
       - name: Test
         run: |
           sudo apt-get update
-          sudo apt-get install -y ffmpeg gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
+          sudo apt-get install -y ffmpeg libheif-examples libheif-plugin-x265 libheif-plugin-aomenc gcc pkg-config libgtk-3-dev libwebkit2gtk-4.1-dev
           test -z "$(gofmt -l cmd internal ui/ui.go)"
           go vet ./...
           go test ./...

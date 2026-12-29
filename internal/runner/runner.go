@@ -171,7 +171,11 @@ func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress
 // transcode writes the converted copy of in to out and checks it. The note says what was lost.
 func (r Runner) transcode(ctx context.Context, job *store.Job, sections model.Sections, in, out string, limits Limits, progress func(float64)) (string, error) {
 	if job.Kind == model.KindImage {
-		return image.Apply(in, out, sections.Image)
+		collect := r.collectAs(limits.Cores)
+		return image.ApplyWith(func(name string, args []string) error {
+			_, err := collect(ctx, name, args)
+			return err
+		}, in, out, sections.Image)
 	}
 	bin := encoder.ProbeBin(r.FFmpegPath)
 	media, err := encoder.Probe(bin, in)
@@ -252,7 +256,7 @@ func (r Runner) transcode(ctx context.Context, job *store.Job, sections model.Se
 }
 
 func (r Runner) encode(ctx context.Context, job *store.Job, args []string, duration float64, cores int, progress func(float64)) error {
-	cmd := r.command(ctx, args)
+	cmd := command(ctx, r.ffmpeg(), args)
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return err
@@ -295,11 +299,11 @@ func (r Runner) encode(ctx context.Context, job *store.Job, args []string, durat
 	return nil
 }
 
-// collect runs ffmpeg to the end and returns what it printed, under the same core limit and
-// cancellation as a conversion.
-func (r Runner) collect(cores int) encoder.Run {
-	return func(ctx context.Context, args []string) (string, error) {
-		cmd := r.command(ctx, args)
+// collectAs runs a program to the end and returns what it printed, under the same core limit
+// and cancellation as a conversion.
+func (r Runner) collectAs(cores int) func(context.Context, string, []string) (string, error) {
+	return func(ctx context.Context, name string, args []string) (string, error) {
+		cmd := command(ctx, name, args)
 		var out tailBuffer
 		cmd.Stdout, cmd.Stderr = &out, &out
 		if err := startOnCores(cmd, cores); err != nil {
@@ -310,14 +314,20 @@ func (r Runner) collect(cores int) encoder.Run {
 			return "", ctx.Err()
 		}
 		if err != nil {
-			return "", fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(string(out.last(400))))
+			return "", fmt.Errorf("%s: %w: %s", filepath.Base(name), err, strings.TrimSpace(string(out.last(400))))
 		}
 		return string(out.data), nil
 	}
 }
 
-func (r Runner) command(ctx context.Context, args []string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, r.ffmpeg(), args...)
+// collect is collectAs for ffmpeg.
+func (r Runner) collect(cores int) encoder.Run {
+	run := r.collectAs(cores)
+	return func(ctx context.Context, args []string) (string, error) { return run(ctx, r.ffmpeg(), args) }
+}
+
+func command(ctx context.Context, name string, args []string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Ask the whole group to stop, then kill it if it will not.
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM) }

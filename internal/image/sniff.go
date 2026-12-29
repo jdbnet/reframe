@@ -16,7 +16,7 @@ func SniffFormat(path string) (Format, error) {
 	}
 	defer f.Close()
 
-	buf := make([]byte, 12)
+	buf := make([]byte, 64)
 	n, err := f.Read(buf)
 	if err != nil && n == 0 {
 		return "", err
@@ -40,6 +40,9 @@ func SniffFormat(path string) (Format, error) {
 	}
 	if len(buf) >= 4 && bytes.Equal(buf[:4], []byte{0x00, 0x00, 0x01, 0x00}) {
 		return FormatICO, nil
+	}
+	if format, ok := sniffHeif(buf); ok {
+		return format, nil
 	}
 	if extFmt, ok := ParseFormat(filepath.Ext(path)); ok {
 		return extFmt, nil

@@ -17,6 +17,8 @@ const (
 	FormatWebP Format = "webp"
 	FormatBMP  Format = "bmp"
 	FormatICO  Format = "ico"
+	FormatHEIC Format = "heic"
+	FormatAVIF Format = "avif"
 )
 
 func ParseFormat(s string) (Format, bool) {
@@ -33,6 +35,10 @@ func ParseFormat(s string) (Format, bool) {
 		return FormatBMP, true
 	case "ico":
 		return FormatICO, true
+	case "heic", "heif":
+		return FormatHEIC, true
+	case "avif":
+		return FormatAVIF, true
 	default:
 		return "", false
 	}

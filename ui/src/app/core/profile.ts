@@ -33,7 +33,7 @@ export const PRESETS = ['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 
 export const AV1_PRESETS = ['12', '10', '8', '6', '4', '2'];
 
 const EXTENSIONS: Record<Kind, string> = {
-  image: 'jpg jpeg png gif webp bmp ico',
+  image: 'jpg jpeg png gif webp bmp ico heic heif avif',
   audio: 'mp3 m4a aac flac wav ogg opus wma aiff aif',
   video: 'mkv mp4 avi mov webm m4v ts wmv flv mpeg mpg m2ts',
 };

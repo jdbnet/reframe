@@ -12,6 +12,7 @@ import (
 	"strconv"
 
 	"github.com/jdbnet/reframe/internal/encoder"
+	"github.com/jdbnet/reframe/internal/image"
 	"github.com/jdbnet/reframe/internal/model"
 	"github.com/jdbnet/reframe/internal/store"
 )
@@ -81,7 +82,12 @@ func (r Runner) Sample(ctx context.Context, source, kind string, sections model.
 
 	switch kind {
 	case model.KindImage:
-		out.Before, out.After = source, converted
+		if out.Before, err = image.Viewable(source, dir, "before"); err != nil {
+			return Sample{}, err
+		}
+		if out.After, err = image.Viewable(converted, dir, "shown"); err != nil {
+			return Sample{}, err
+		}
 	case model.KindAudio:
 		out.After = converted
 	case model.KindVideo:

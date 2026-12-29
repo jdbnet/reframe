@@ -21,6 +21,8 @@ FROM debian:trixie-slim
 # Pick up security fixes published since the base image was built.
 RUN apt-get update && apt-get upgrade -y \
   && apt-get install -y --no-install-recommends ca-certificates curl ffmpeg tzdata \
+       libheif-examples libheif-plugin-x265 libheif-plugin-aomenc mesa-va-drivers \
+  && if [ "$(dpkg --print-architecture)" = amd64 ]; then apt-get install -y --no-install-recommends intel-media-va-driver libmfx-gen1.2; fi \
   && rm -rf /var/lib/apt/lists/* \
   && install -d -m 0700 -o 1000 -g 1000 /data \
   && install -d -o 1000 -g 1000 /media
