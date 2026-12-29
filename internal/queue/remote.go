@@ -1,11 +1,15 @@
 package queue
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
+	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/jdbnet/reframe/internal/runner"
@@ -58,30 +62,38 @@ func (m *Manager) Claim(worker string, kinds []string) (Offer, bool, error) {
 		if _, err := rand.Read(buf); err != nil {
 			return Offer{}, false, err
 		}
-		a := &active{kind: job.Kind, cancel: func() {}}
+		// Listed before it is checked, so it can be cancelled meanwhile. Until it has a lease it
+		// is marked as receiving, which keeps Cancel and reap away from it.
+		a := &active{kind: job.Kind, cancel: func() {}, remote: &lease{receiving: true}}
+		m.mu.Lock()
+		m.running[job.ID] = a
+		m.mu.Unlock()
 		ticket, skipped, err := runs.Prepare(&job)
+		if err == nil && skipped == nil {
+			job.Detail = "On " + worker
+			err = m.Store.SaveResult(job)
+		}
+		given := &lease{id: hex.EncodeToString(buf), job: job, ticket: ticket, seen: time.Now()}
+		m.mu.Lock()
+		cancelled := a.cancelled
+		if !cancelled && err == nil && skipped == nil {
+			a.remote = given
+		}
+		m.mu.Unlock()
+		if cancelled {
+			err = context.Canceled
+		}
 		if err != nil || skipped != nil {
 			var res runner.Result
 			if skipped != nil {
 				res = *skipped
 			}
-			m.mu.Lock()
-			m.running[job.ID] = a
-			m.mu.Unlock()
 			m.record(job, a, res, err)
 			continue
 		}
-		job.Detail = "On " + worker
-		if err := m.Store.SaveResult(job); err != nil {
-			return Offer{}, false, err
-		}
-		a.remote = &lease{id: hex.EncodeToString(buf), job: job, ticket: ticket, seen: time.Now()}
-		m.mu.Lock()
-		m.running[job.ID] = a
-		m.mu.Unlock()
 		slog.Info("job given to a worker", "job", job.ID, "worker", worker, "file", job.SourcePath)
 		m.Hub.Publish("job", job)
-		return Offer{Job: job, Ticket: ticket, Lease: a.remote.id}, true, nil
+		return Offer{Job: job, Ticket: ticket, Lease: given.id}, true, nil
 	}
 	return Offer{}, false, nil
 }
@@ -89,7 +101,7 @@ func (m *Manager) Claim(worker string, kinds []string) (Offer, bool, error) {
 // leased finds a job that this lease still holds, and counts as hearing from the worker.
 func (m *Manager) leased(id int64, leaseID string) (*active, error) {
 	a := m.running[id]
-	if a == nil || a.remote == nil || a.remote.id != leaseID || a.cancelled {
+	if a == nil || a.remote == nil || leaseID == "" || a.remote.id != leaseID || a.cancelled {
 		return nil, store.ErrNotFound
 	}
 	a.remote.seen = time.Now()
@@ -121,6 +133,9 @@ func (m *Manager) Report(id int64, leaseID string, progress float64) error {
 func (m *Manager) Failed(id int64, leaseID, command string, reason error) error {
 	m.mu.Lock()
 	a, err := m.leased(id, leaseID)
+	if err == nil && a.remote.receiving {
+		err = store.ErrNotFound
+	}
 	if err == nil {
 		a.remote.receiving = true
 	}
@@ -129,8 +144,8 @@ func (m *Manager) Failed(id int64, leaseID, command string, reason error) error 
 		return err
 	}
 	job := a.remote.job
-	job.Command, job.Detail = command, ""
-	m.record(job, a, runner.Result{}, reason)
+	job.Command, job.Detail = clip(command, maxCommand), ""
+	m.record(job, a, runner.Result{}, errors.New(clip(reason.Error(), maxReason)))
 	return nil
 }
 
@@ -154,7 +169,8 @@ func (m *Manager) Receive(id int64, leaseID, note, command string, save func(pat
 		return err
 	}
 	job, ticket := a.remote.job, a.remote.ticket
-	job.Command, job.Detail = command, ""
+	job.Command, job.Detail = clip(command, maxCommand), ""
+	note = clip(note, maxReason)
 	work, err := runs.WorkDir(ticket, int64(m.Settings.Engine().MinFreeGB)<<30)
 	if err != nil {
 		m.record(job, a, runner.Result{}, err)
@@ -163,14 +179,29 @@ func (m *Manager) Receive(id int64, leaseID, note, command string, save func(pat
 	defer os.RemoveAll(work)
 	out := filepath.Join(work, ticket.OutputName())
 	if err := save(out); err != nil {
-		// A broken connection is worth another try from the worker.
+		var tooBig *http.MaxBytesError
 		m.mu.Lock()
-		a.remote.receiving, a.remote.seen = false, time.Now()
+		cancelled := a.cancelled
+		if !cancelled && !errors.As(err, &tooBig) {
+			// A broken connection is worth another try from the worker.
+			a.remote.receiving, a.remote.seen = false, time.Now()
+			m.mu.Unlock()
+			return err
+		}
 		m.mu.Unlock()
+		// Cancelled, or a file that would be refused again however often it was converted.
+		m.record(job, a, runner.Result{}, errors.New("the converted file is too large to accept"))
 		return err
 	}
 	var res runner.Result
-	if err = runs.Verify(&job, ticket, out); err == nil {
+	err = runs.Verify(&job, ticket, out)
+	m.mu.Lock()
+	cancelled := a.cancelled
+	m.mu.Unlock()
+	if cancelled {
+		err = context.Canceled
+	}
+	if err == nil {
 		res, err = runs.Finish(&job, ticket, out, note)
 	}
 	m.record(job, a, res, err)
@@ -196,4 +227,14 @@ func (m *Manager) reap() {
 		}
 		m.Hub.Publish("job", job)
 	}
+}
+
+// What a worker sends is cut to fit the database, whose text columns hold 64 KB.
+const (
+	maxReason  = 2000
+	maxCommand = 16000
+)
+
+func clip(s string, n int) string {
+	return strings.ToValidUTF8(s[:min(len(s), n)], "")
 }

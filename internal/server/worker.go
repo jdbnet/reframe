@@ -84,11 +84,7 @@ func (s *Server) workerFail(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &body) {
 		return
 	}
-	reason := body.Error
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
-	if err := s.d.Queue.Failed(id, r.URL.Query().Get("lease"), body.Command, errors.New(reason)); err != nil {
+	if err := s.d.Queue.Failed(id, r.URL.Query().Get("lease"), body.Command, errors.New(body.Error)); err != nil {
 		fail(w, r, err)
 		return
 	}
@@ -120,6 +116,11 @@ func (s *Server) workerResult(w http.ResponseWriter, r *http.Request) {
 		_, err = io.Copy(f, http.MaxBytesReader(w, r.Body, limit))
 		return errors.Join(err, f.Close())
 	})
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		writeError(w, http.StatusRequestEntityTooLarge, "the converted file is too large to accept")
+		return
+	}
 	if err != nil {
 		fail(w, r, err)
 		return

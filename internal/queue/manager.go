@@ -262,11 +262,14 @@ func (m *Manager) Cancel(id int64) error {
 	if ok {
 		a.cancelled = true
 		a.cancel()
-		away = a.remote
+		// Another machine finds out when it next reports, so the job is ended here, unless a
+		// request is already dealing with it.
+		if a.remote != nil && !a.remote.receiving {
+			away, a.remote.receiving = a.remote, true
+		}
 	}
 	m.mu.Unlock()
-	// Another machine finds out when it next reports, so the job is ended here.
-	if away != nil && !away.receiving {
+	if away != nil {
 		m.record(away.job, a, runner.Result{}, context.Canceled)
 	}
 	if ok {

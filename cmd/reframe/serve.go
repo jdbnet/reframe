@@ -11,18 +11,34 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"os/signal"
 	"syscall"
 	"time"
 
 	"github.com/jdbnet/reframe/internal/app"
+	"github.com/jdbnet/reframe/internal/cli"
 	"github.com/jdbnet/reframe/internal/config"
 	"github.com/jdbnet/reframe/internal/version"
 )
 
 func run(args []string) error {
+	if len(args) > 0 {
+		switch args[0] {
+		case "help", "-h", "--help":
+			fmt.Print(cli.Usage)
+			return nil
+		case "worker", "queue", "presets", "status":
+			// These talk to a server elsewhere, so none of this machine's settings are loaded.
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+			defer stop()
+			// A second interrupt quits at once.
+			context.AfterFunc(ctx, stop)
+			return cli.Run(ctx, args[0], args[1:], os.Stdout)
+		}
+	}
 	if len(args) > 1 || (len(args) == 1 && args[0] != "serve") {
-		return errors.New("usage: reframe [serve | version]")
+		return errors.New("unknown command; see reframe help")
 	}
 	c, err := config.Load()
 	if err != nil {
