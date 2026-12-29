@@ -8,11 +8,12 @@ import { HlmNativeSelectImports } from '@spartan-ng/helm/native-select';
 import { HlmSwitchImports } from '@spartan-ng/helm/switch';
 import { Api, Kind, Profile, errorMessage } from '../core/api';
 import { AUDIO_CODECS, AV1_PRESETS, KINDS, PRESETS } from '../core/profile';
+import { LanguagePicker } from './language-picker';
 
 /** The conversion settings used by one-off jobs and watch folders. */
 @Component({
   selector: 'app-profile-form',
-  imports: [NgIcon, HlmButtonImports, HlmFieldImports, HlmInputImports, HlmNativeSelectImports, HlmSwitchImports],
+  imports: [NgIcon, LanguagePicker, HlmButtonImports, HlmFieldImports, HlmInputImports, HlmNativeSelectImports, HlmSwitchImports],
   providers: [provideIcons({ lucideFilm, lucideImage, lucideMusic })],
   host: { class: 'flex flex-col gap-4' },
   templateUrl: './profile-form.html',
@@ -44,7 +45,9 @@ export class ProfileForm {
 
   videoCodec(value: string): void {
     const av1 = value === 'libsvtav1';
-    this.patch('video', { videoCodec: value, preset: av1 ? '8' : 'medium', crf: av1 ? '35' : value === 'libx264' ? '20' : '22', tune: '', profile: '' });
+    // Copying the picture cannot change it, so those choices are cleared rather than left hidden.
+    const copied = value === 'copy' ? { resolution: '', fps: 0, hdr: '', deinterlace: false, cropBars: false, targetQuality: 0 } : {};
+    this.patch('video', { videoCodec: value, preset: av1 ? '8' : 'medium', crf: av1 ? '35' : value === 'libx264' ? '20' : '22', tune: '', profile: '', ...copied });
   }
 
   async preview(kind: Kind): Promise<void> {
@@ -57,4 +60,5 @@ export class ProfileForm {
 
   value = (event: Event) => (event.target as HTMLInputElement).value;
   number = (event: Event) => Number((event.target as HTMLInputElement).value) || 0;
+  toNumber = (value: string | null | undefined) => Number(value) || 0;
 }

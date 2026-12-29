@@ -8,11 +8,13 @@ export const KINDS: { kind: Kind; label: string; icon: string }[] = [
 
 export function defaultProfile(): Profile {
   return {
-    image: { enabled: false, format: 'jpeg', width: 0, height: 0, fitMode: 'fit', preserveAspect: true, quality: 90, skipMatching: false },
-    audio: { enabled: false, codec: 'libmp3lame', bitrate: '320k', container: 'mp3', skipMatching: true, keepOriginalIfLarger: false, customFlags: '' },
+    image: { enabled: false, format: 'jpeg', width: 0, height: 0, fitMode: 'fit', preserveAspect: true, quality: 90, skipMatching: false, removeLocation: false },
+    audio: { enabled: false, codec: 'libmp3lame', bitrate: '320k', container: 'mp3', skipMatching: true, keepOriginalIfLarger: false, loudness: false, channels: 0, trimStart: '', trimEnd: '' },
     video: {
       enabled: false, videoCodec: 'libx265', audioCodec: 'copy', resolution: '', crf: '22', preset: 'medium', tune: '', profile: '',
-      container: 'mkv', keepExtraStreams: true, skipMatching: true, keepOriginalIfLarger: false, customFlags: '',
+      container: 'mkv', keepExtraStreams: true, skipMatching: true, keepOriginalIfLarger: false,
+      hardware: '', targetQuality: 0, audioLanguages: '', subtitleLanguages: '', hdr: '', deinterlace: false, cropBars: false, fps: 0,
+      loudness: false, trimStart: '', trimEnd: '',
     },
   };
 }

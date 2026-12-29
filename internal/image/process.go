@@ -4,6 +4,7 @@
 package image
 
 import (
+	"bytes"
 	"fmt"
 	stdimage "image"
 	"image/color"
@@ -27,6 +28,9 @@ func Skip(path string, sec model.ImageSection) (bool, string, error) {
 		Format: sec.Format, Width: sec.Width, Height: sec.Height,
 		FitMode: sec.FitMode, PreserveAspect: sec.PreserveAspect,
 	})
+	if skip && sec.RemoveLocation && hasLocation(ReadMetadata(path).Exif) {
+		return false, "", nil
+	}
 	return skip, detail, nil
 }
 
@@ -60,7 +64,35 @@ func Apply(srcPath, dstPath string, sec model.ImageSection) (note string, err er
 	if sec.Quality > 0 {
 		opts.JPEGQuality = sec.Quality
 	}
-	return note, EncodeFile(dstPath, resize(img, sec), outFmt, opts)
+	if err := EncodeFile(dstPath, resize(img, sec), outFmt, opts); err != nil {
+		return "", err
+	}
+	meta := ReadMetadata(srcPath)
+	if len(meta.Exif) > 0 {
+		if meta.Exif = EditExif(meta.Exif, sec.RemoveLocation); meta.Exif == nil {
+			note = join(note, "Damaged photo details were left out")
+		}
+	}
+	held, err := WriteMetadata(dstPath, outFmt, meta)
+	if err != nil {
+		return "", err
+	}
+	if !held {
+		note = join(note, "Photo details and colour profile cannot be kept in "+string(outFmt))
+	}
+	return note, nil
+}
+
+// hasLocation reports whether removing the location would change the photo details.
+func hasLocation(exif []byte) bool {
+	return len(exif) > 0 && !bytes.Equal(EditExif(exif, false), EditExif(exif, true))
+}
+
+func join(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + "; " + b
 }
 
 func decodeAnimation(path string) (*gif.GIF, error) {

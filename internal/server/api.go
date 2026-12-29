@@ -154,18 +154,26 @@ func (s *Server) preview(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	// The command is shown for a made-up file with one of each kind of track.
+	sample := encoder.Media{Duration: 600, Streams: []encoder.Stream{
+		{Index: 0, Type: "video", Codec: "h264", Width: 3840, Height: 2160, FPS: 30, PixFmt: "yuv420p"},
+		{Index: 1, Type: "audio", Codec: "aac", Channels: 2, Language: "eng"},
+		{Index: 2, Type: "subtitle", Codec: "subrip", Language: "eng"},
+	}}
 	threads := s.d.Settings.Engine().Cores
-	var args []string
+	out := "output" + jobs.OutputExt(body.Kind, body.Profile)
+	var plan encoder.Plan
+	var err error
 	if body.Kind == model.KindAudio {
-		a := body.Profile.Audio
-		args = encoder.BuildAudioArgs("input", "output"+jobs.OutputExt(body.Kind, body.Profile), encoder.AudioEncodeOptions{
-			Codec: a.Codec, Bitrate: a.Bitrate, Container: a.Container, CustomFlags: a.CustomFlags, Threads: threads,
-		})
+		plan, err = encoder.Audio("input", out, sample, runner.AudioOptions(body.Profile.Audio, threads))
 	} else {
-		args = encoder.BuildVideoArgs("input", "output"+jobs.OutputExt(body.Kind, body.Profile),
-			runner.VideoOptions(body.Profile.Video, 3840, 2160, threads))
+		plan, err = encoder.Video("input", out, sample, runner.VideoOptions(body.Profile.Video, threads))
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"command": "ffmpeg " + strings.Join(args, " ")})
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"command": "ffmpeg " + strings.Join(plan.Args, " ")})
 }
 
 func (s *Server) history(w http.ResponseWriter, r *http.Request) {

@@ -24,6 +24,7 @@ export interface ImageSettings {
   preserveAspect: boolean;
   quality: number;
   skipMatching: boolean;
+  removeLocation: boolean;
 }
 
 export interface AudioSettings {
@@ -33,7 +34,10 @@ export interface AudioSettings {
   container: string;
   skipMatching: boolean;
   keepOriginalIfLarger: boolean;
-  customFlags: string;
+  loudness: boolean;
+  channels: number;
+  trimStart: string;
+  trimEnd: string;
 }
 
 export interface VideoSettings {
@@ -49,7 +53,17 @@ export interface VideoSettings {
   keepExtraStreams: boolean;
   skipMatching: boolean;
   keepOriginalIfLarger: boolean;
-  customFlags: string;
+  hardware: string;
+  targetQuality: number;
+  audioLanguages: string;
+  subtitleLanguages: string;
+  hdr: string;
+  deinterlace: boolean;
+  cropBars: boolean;
+  fps: number;
+  loudness: boolean;
+  trimStart: string;
+  trimEnd: string;
 }
 
 export interface Profile {

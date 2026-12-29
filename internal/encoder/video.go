@@ -5,124 +5,319 @@ package encoder
 
 import (
 	"fmt"
+	"math"
+	"slices"
 	"strconv"
 	"strings"
 )
 
-type VideoEncodeOptions struct {
-	TargetResolution              string
-	VideoCodec, AudioCodec        string
-	CRF, Preset, Tune, Profile    string
-	Container, CustomFlags        string
-	OriginalWidth, OriginalHeight int
-	KeepExtraStreams              bool
-	Threads                       int
+// Backends are the ways a video can be encoded on a graphics card.
+const (
+	Software = ""
+	NVENC    = "nvenc"
+	QSV      = "qsv"
+	VAAPI    = "vaapi"
+)
+
+type VideoOptions struct {
+	Codec, AudioCodec, Container string
+	Resolution                   string
+	CRF, Preset, Tune, Profile   string
+	Backend, Device              string
+	KeepExtraStreams             bool
+	AudioLanguages               string
+	SubtitleLanguages            string
+	ToSDR, Deinterlace, Loudness bool
+	FPS                          int
+	Crop                         string // "w:h:x:y"
+	Trim                         Trim
+	Threads                      int
 }
 
-func BuildVideoArgs(inputPath, outputPath string, opt VideoEncodeOptions) []string {
-	return buildVideoArgs(inputPath, outputPath, opt)
+// HardwareEncoder names the encoder a backend uses for a codec.
+func HardwareEncoder(backend, codec string) string {
+	family := map[string]string{"libx265": "hevc", "libx264": "h264", "libsvtav1": "av1"}[codec]
+	if family == "" || backend == Software {
+		return ""
+	}
+	return family + "_" + backend
 }
 
-func buildVideoArgs(inputPath, outputPath string, opt VideoEncodeOptions) []string {
-	codec := opt.VideoCodec
-	if codec == "" {
-		codec = "libx265"
+func normalise(o VideoOptions) VideoOptions {
+	if o.Codec == "" {
+		o.Codec = "libx265"
 	}
-	container := opt.Container
-	if container == "" {
-		container = "mkv"
+	if o.Container == "" {
+		o.Container = "mkv"
 	}
-	args := append(inputArgs(), "-i", inputPath)
-	args = append(args, extraStreamArgs(container, opt.CustomFlags, opt.KeepExtraStreams)...)
-	if codec != "copy" && opt.TargetResolution != "" {
-		targetHeight, err := strconv.Atoi(strings.TrimRight(strings.ToLower(opt.TargetResolution), "p"))
-		if err == nil && targetHeight > 0 && opt.OriginalHeight > targetHeight {
-			args = append(args, "-vf", fmt.Sprintf("scale=-2:%d", targetHeight))
+	if o.AudioCodec == "" {
+		o.AudioCodec = "copy"
+	}
+	return o
+}
+
+// ScaleTo returns the size that fits a picture inside a resolution cap, whichever way up it is.
+// "1080p" allows 1920 on the long side and 1080 on the short one. ok is false when it already fits.
+func ScaleTo(width, height int, resolution string) (w, h int, ok bool) {
+	short, err := strconv.Atoi(strings.TrimRight(strings.ToLower(resolution), "p"))
+	if err != nil || short <= 0 || width <= 0 || height <= 0 {
+		return width, height, false
+	}
+	long := int(math.Round(float64(short) * 16 / 9))
+	factor := math.Min(float64(long)/float64(max(width, height)), float64(short)/float64(min(width, height)))
+	if factor >= 1 {
+		return width, height, false
+	}
+	even := func(n int) int { return max(2, int(math.Round(float64(n)*factor/2))*2) }
+	return even(width), even(height), true
+}
+
+// copyable audio can be put in an MP4 as it is.
+var mp4Audio = []string{"aac", "mp3", "ac3", "eac3", "alac", "opus", "flac", "mp2"}
+
+var textSubtitles = []string{"subrip", "srt", "ass", "ssa", "webvtt", "mov_text", "text"}
+
+// Video plans a video conversion of a probed file.
+func Video(in, out string, m Media, o VideoOptions) (Plan, error) {
+	o = normalise(o)
+	picture, ok := m.Video()
+	if !ok {
+		return Plan{}, fmt.Errorf("the file has no picture")
+	}
+	p := Plan{Args: inputArgs()}
+	copying := o.Codec == "copy"
+	encoder := o.Codec
+	if hw := HardwareEncoder(o.Backend, o.Codec); hw != "" && !copying {
+		encoder = hw
+		if o.Backend == VAAPI {
+			p.add("-vaapi_device", o.Device)
+		}
+		if o.Backend == QSV {
+			p.add("-init_hw_device", "qsv=hw:hw,child_device="+o.Device)
 		}
 	}
-	args = append(args, "-c:v", codec)
-	switch opt.AudioCodec {
-	case "aac":
-		args = append(args, "-c:a", "aac", "-b:a", "192k")
-	case "ac3":
-		args = append(args, "-c:a", "ac3", "-b:a", "384k")
-	default:
-		args = append(args, "-c:a", "copy")
+	p.add(o.Trim.seek()...)
+	p.add("-i", in)
+
+	p.add("-map", "0:"+itoa(picture.Index))
+	p.addAudio(m, o)
+	if o.Container == "mkv" || o.Container == "mp4" {
+		p.addSubtitles(m, o)
 	}
-	if codec != "copy" {
-		preset := opt.Preset
-		if preset == "" && codec != "libsvtav1" {
+	if o.Container == "mkv" && o.KeepExtraStreams {
+		p.add("-map", "0:t?", "-c:t", "copy")
+	}
+
+	if copying {
+		p.add("-c:v", "copy")
+	} else {
+		p.addPicture(picture, encoder, o)
+	}
+	if o.Container == "mp4" {
+		p.add("-f", "mp4", "-movflags", "+faststart")
+		switch {
+		case o.Codec == "libx265" || (copying && picture.Codec == "hevc"):
+			p.add("-tag:v", "hvc1")
+		case o.Codec == "libsvtav1":
+			p.add("-tag:v", "av01")
+		}
+	} else {
+		p.add("-f", "matroska")
+	}
+	if o.Threads > 0 {
+		p.add("-threads", itoa(o.Threads))
+		if encoder == "libx265" {
+			p.add("-x265-params", "pools="+itoa(o.Threads))
+		}
+	}
+	p.add(out, "-y")
+	return p, nil
+}
+
+func wanted(s Stream, languages string) bool {
+	// A track that does not say its language is kept rather than guessed about.
+	return languages == "" || s.Language == "" || s.Language == "und" || slices.Contains(strings.Split(languages, ","), s.Language)
+}
+
+func (p *Plan) addAudio(m Media, o VideoOptions) {
+	var all, chosen []Stream
+	for _, s := range m.Streams {
+		if s.Type == "audio" {
+			all = append(all, s)
+			if wanted(s, o.AudioLanguages) {
+				chosen = append(chosen, s)
+			}
+		}
+	}
+	if len(chosen) == 0 && len(all) > 0 {
+		chosen = all
+		p.note("No audio track matched the chosen languages, so all were kept")
+	}
+	if !o.KeepExtraStreams && len(chosen) > 1 {
+		chosen = chosen[:1]
+	}
+	for i, s := range chosen {
+		p.add("-map", "0:"+itoa(s.Index))
+		codec := o.AudioCodec
+		if o.Container == "mp4" && codec == "copy" && !slices.Contains(mp4Audio, s.Codec) {
+			codec = "aac"
+			p.note(strings.ToUpper(s.Codec) + " audio converted to AAC to fit in MP4")
+		}
+		if o.Loudness && codec == "copy" {
+			codec = "aac"
+		}
+		p.add("-c:"+specifier("a", i), codec)
+		switch codec {
+		case "aac":
+			p.add("-b:"+specifier("a", i), "192k")
+		case "ac3":
+			p.add("-b:"+specifier("a", i), "384k")
+		}
+		if o.Loudness {
+			// loudnorm works at 192 kHz; come back to a normal rate.
+			p.add("-filter:"+specifier("a", i), loudnorm+",aresample=48000")
+		}
+	}
+}
+
+func (p *Plan) addSubtitles(m Media, o VideoOptions) {
+	if !o.KeepExtraStreams || o.SubtitleLanguages == "none" {
+		return
+	}
+	n, dropped := 0, 0
+	for _, s := range m.Streams {
+		if s.Type != "subtitle" || !wanted(s, o.SubtitleLanguages) {
+			continue
+		}
+		codec := "copy"
+		switch {
+		case o.Container == "mp4" && slices.Contains(textSubtitles, s.Codec):
+			codec = "mov_text"
+		case o.Container == "mp4":
+			dropped++
+			continue
+		case s.Codec == "mov_text" || s.Codec == "text":
+			codec = "srt"
+		}
+		p.add("-map", "0:"+itoa(s.Index), "-c:"+specifier("s", n), codec)
+		n++
+	}
+	if dropped > 0 {
+		p.note("Picture subtitles cannot go in MP4 and were left out")
+	}
+}
+
+// softwarePresets in order, for translating to what the graphics encoders call them.
+var softwarePresets = []string{"ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow"}
+
+func hardwarePreset(backend, preset string) []string {
+	rank := slices.Index(softwarePresets, preset)
+	if n, err := strconv.Atoi(preset); err == nil {
+		// SVT-AV1 counts the other way: 12 is fastest.
+		rank = max(0, min(8, (12-n)*8/10))
+	}
+	if rank < 0 {
+		rank = 5
+	}
+	switch backend {
+	case NVENC:
+		return []string{"-preset", "p" + itoa(1+rank*6/8)}
+	case QSV:
+		return []string{"-preset", softwarePresets[max(2, rank)]}
+	}
+	return nil
+}
+
+func (p *Plan) addPicture(picture Stream, encoder string, o VideoOptions) {
+	var filters []string
+	if o.Deinterlace {
+		filters = append(filters, "bwdif=mode=send_frame:deint=interlaced")
+	}
+	width, height := picture.Width, picture.Height
+	if o.Crop != "" {
+		filters = append(filters, "crop="+o.Crop)
+		parts := strings.Split(o.Crop, ":")
+		if len(parts) == 4 {
+			width, _ = strconv.Atoi(parts[0])
+			height, _ = strconv.Atoi(parts[1])
+		}
+	}
+	if w, h, ok := ScaleTo(width, height, o.Resolution); ok {
+		filters = append(filters, fmt.Sprintf("scale=%d:%d", w, h))
+	}
+	if o.FPS > 0 && picture.FPS > float64(o.FPS)+0.5 {
+		filters = append(filters, "fps="+itoa(o.FPS))
+	}
+	hdr := picture.HDR()
+	// 8-bit H.264 is what players can be relied on to handle, so HDR cannot survive it.
+	toSDR := hdr && (o.ToSDR || o.Codec == "libx264")
+	if toSDR {
+		filters = append(filters, "zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709",
+			"tonemap=hable:desat=0", "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p")
+		p.note("HDR converted to standard range")
+	}
+	if picture.DolbyVision {
+		p.note("Dolby Vision information is not carried over")
+	}
+	tenBit := !toSDR && o.Codec != "libx264" && (hdr || strings.Contains(picture.PixFmt, "10"))
+	format := "yuv420p"
+	if tenBit {
+		format = "p010le"
+	}
+	switch o.Backend {
+	case VAAPI:
+		upload := "nv12"
+		if tenBit {
+			upload = "p010"
+		}
+		filters = append(filters, "format="+upload, "hwupload")
+	case NVENC, QSV:
+		filters = append(filters, "format="+map[bool]string{true: "p010le", false: "nv12"}[tenBit])
+	default:
+		if o.Codec == "libx264" {
+			filters = append(filters, "format="+format)
+		}
+	}
+	if len(filters) > 0 {
+		p.add("-vf", strings.Join(filters, ","))
+	}
+	p.add("-c:v", encoder)
+
+	crf := o.CRF
+	if crf == "" {
+		crf = "22"
+		if o.Codec == "libsvtav1" {
+			crf = "35"
+		}
+	}
+	switch o.Backend {
+	case NVENC:
+		p.add(hardwarePreset(o.Backend, o.Preset)...)
+		p.add("-rc", "vbr", "-cq", crf, "-b:v", "0")
+	case QSV:
+		p.add(hardwarePreset(o.Backend, o.Preset)...)
+		p.add("-global_quality", crf)
+	case VAAPI:
+		p.add("-rc_mode", "CQP", "-qp", crf)
+	default:
+		preset := o.Preset
+		if preset == "" && o.Codec != "libsvtav1" {
 			preset = "medium"
 		}
 		if preset != "" {
-			args = append(args, "-preset", preset)
+			p.add("-preset", preset)
 		}
-		crf := opt.CRF
-		if crf == "" {
-			if codec == "libsvtav1" {
-				crf = "35"
-			} else {
-				crf = "22"
-			}
+		p.add("-crf", crf)
+		if o.Tune != "" {
+			p.add("-tune", o.Tune)
 		}
-		args = append(args, "-crf", crf)
-		if opt.Tune != "" {
-			args = append(args, "-tune", opt.Tune)
-		}
-		if opt.Profile != "" {
-			args = append(args, "-profile:v", opt.Profile)
+		if o.Profile != "" {
+			p.add("-profile:v", o.Profile)
 		}
 	}
-	if container == "mp4" {
-		args = append(args, "-f", "mp4")
-		if codec == "libx265" {
-			args = append(args, "-tag:v", "hvc1")
-		} else if codec == "libsvtav1" {
-			args = append(args, "-tag:v", "av01")
-		}
-	} else {
-		args = append(args, "-f", "matroska")
-	}
-	args = append(args, threadFlags(codec, opt.Threads, opt.CustomFlags)...)
-	if opt.CustomFlags != "" {
-		args = append(args, ShlexSplit(opt.CustomFlags)...)
-	}
-	return append(args, outputPath, "-y")
 }
 
-// inputArgs stop a playlist or similar input from making ffmpeg fetch over the network, and keep
-// its output to warnings plus the progress line.
-func inputArgs() []string {
-	return []string{"-nostdin", "-hide_banner", "-loglevel", "warning", "-stats", "-protocol_whitelist", "file,crypto,data"}
-}
-
-func extraStreamArgs(container, customFlags string, keep bool) []string {
-	if !keep || hasFlagToken(customFlags, "-map") {
-		return nil
-	}
-	if container == "mp4" {
-		return []string{"-map", "0:v?", "-map", "0:a?"}
-	}
-	return []string{"-map", "0", "-c:s", "copy", "-c:t", "copy"}
-}
-
-func threadFlags(codec string, threads int, customFlags string) []string {
-	if threads <= 0 {
-		return nil
-	}
-	var args []string
-	if !hasFlagToken(customFlags, "-threads") {
-		args = append(args, "-threads", strconv.Itoa(threads))
-	}
-	switch codec {
-	case "libx265":
-		if !hasFlagToken(customFlags, "-x265-params") {
-			args = append(args, "-x265-params", fmt.Sprintf("pools=%d", threads))
-		}
-	}
-	return args
-}
-
+// ProbeCodecName is what ffprobe calls the output of an encoder.
 func ProbeCodecName(videoCodec string) string {
 	switch videoCodec {
 	case "libx264":
@@ -147,26 +342,19 @@ func codecLabel(probed string) string {
 	}
 }
 
-func ShouldSkipVideo(probedCodec, probedHeight, targetResolution, videoCodec string) (bool, string) {
-	if videoCodec == "copy" {
-		return false, ""
-	}
+// ShouldSkipVideo reports whether the picture is already what was asked for.
+func ShouldSkipVideo(picture Stream, resolution, videoCodec string) (bool, string) {
 	target := ProbeCodecName(videoCodec)
-	if target == "" || probedCodec != target {
+	if videoCodec == "copy" || picture.Codec != target {
 		return false, ""
 	}
-	label := codecLabel(target)
-	if targetResolution == "" {
-		return true, fmt.Sprintf("Already %s - no re-encode needed", label)
+	if _, _, bigger := ScaleTo(picture.Width, picture.Height, resolution); bigger {
+		return false, ""
 	}
-	currentHeight, _ := strconv.Atoi(strings.TrimSpace(probedHeight))
-	targetHeight, _ := strconv.Atoi(strings.TrimRight(strings.ToLower(targetResolution), "p"))
-	if currentHeight > 0 && targetHeight > 0 && currentHeight <= targetHeight {
-		return true, fmt.Sprintf("Already %s at %dp (target: %s)", label, currentHeight, targetResolution)
-	}
-	return false, ""
+	return true, fmt.Sprintf("Already %s at %dx%d", codecLabel(target), picture.Width, picture.Height)
 }
 
+// VideoExtension is the file extension for a container.
 func VideoExtension(container string) string {
 	if strings.EqualFold(container, "mp4") {
 		return ".mp4"

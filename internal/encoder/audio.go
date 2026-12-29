@@ -10,41 +10,78 @@ import (
 )
 
 type AudioEncodeOptions struct {
-	Codec, Bitrate, Container, CustomFlags string
-	Threads                                int
+	Codec, Bitrate, Container string
+	Loudness                  bool
+	Channels                  int
+	Trim                      Trim
+	Threads                   int
+	// Cover is set to copy the file's attached picture, where the container can hold one that way.
+	Cover bool
+	// Metadata is an ffmetadata file to take tags from, used to carry cover art into Ogg.
+	Metadata string
 }
 
-func BuildAudioArgs(inputPath, outputPath string, opt AudioEncodeOptions) []string {
-	return buildAudioArgs(inputPath, outputPath, opt)
+// CoverContainer reports whether a container stores cover art as a picture stream.
+func CoverContainer(container string) bool {
+	return container == "mp3" || container == "m4a" || container == "flac"
 }
 
-func buildAudioArgs(inputPath, outputPath string, opt AudioEncodeOptions) []string {
+// Audio plans an audio conversion of a probed file.
+func Audio(in, out string, m Media, opt AudioEncodeOptions) (Plan, error) {
 	opt = NormalizeAudioOptions(opt)
-	args := append(inputArgs(), "-i", inputPath)
-	if !hasFlagToken(opt.CustomFlags, "-map") {
-		args = append(args, "-vn", "-map", "0:a:0?")
+	track, ok := m.First("audio")
+	if !ok {
+		return Plan{}, fmt.Errorf("the file has no sound")
 	}
-	switch opt.Codec {
-	case "copy":
-		args = append(args, "-c:a", "copy")
-	case "flac":
-		args = append(args, "-c:a", "flac")
-	case "pcm_s16le":
-		args = append(args, "-c:a", "pcm_s16le")
-	default:
-		args = append(args, "-c:a", opt.Codec)
-		if br := NormalizeAudioBitrate(opt.Bitrate); br != "" {
-			args = append(args, "-b:a", br)
+	p := Plan{Args: inputArgs()}
+	p.add(opt.Trim.seek()...)
+	p.add("-i", in)
+	if opt.Metadata != "" {
+		p.add("-f", "ffmetadata", "-i", opt.Metadata)
+	}
+	p.add("-map", "0:"+itoa(track.Index))
+	cover, hasCover := m.Cover()
+	if hasCover && opt.Cover && CoverContainer(opt.Container) {
+		p.add("-map", "0:"+itoa(cover.Index), "-c:v", "copy", "-disposition:v", "attached_pic")
+	}
+	p.add("-map_metadata", "0")
+	if opt.Metadata != "" {
+		p.add("-map_metadata", "1")
+	}
+	// Ogg files keep their tags on the track rather than the file.
+	if opt.Container == "ogg" || opt.Container == "opus" {
+		p.add("-map_metadata:s:a:0", "0:g")
+		if opt.Metadata != "" {
+			p.add("-map_metadata:s:a:0", "1:g")
 		}
 	}
+	switch opt.Codec {
+	case "copy", "flac", "pcm_s16le":
+		p.add("-c:a", opt.Codec)
+	default:
+		p.add("-c:a", opt.Codec)
+		if br := NormalizeAudioBitrate(opt.Bitrate); br != "" {
+			p.add("-b:a", br)
+		}
+	}
+	if opt.Loudness {
+		rate := "48000"
+		if opt.Codec == "libmp3lame" || opt.Codec == "flac" || opt.Codec == "pcm_s16le" {
+			rate = "44100"
+		}
+		p.add("-af", loudnorm+",aresample="+rate)
+	}
+	if opt.Channels > 0 {
+		p.add("-ac", itoa(opt.Channels))
+	}
 	if f := audioMuxer(opt.Container); f != "" {
-		args = append(args, "-f", f)
+		p.add("-f", f)
 	}
-	args = append(args, threadFlags(opt.Codec, opt.Threads, opt.CustomFlags)...)
-	if opt.CustomFlags != "" {
-		args = append(args, ShlexSplit(opt.CustomFlags)...)
+	if opt.Threads > 0 {
+		p.add("-threads", itoa(opt.Threads))
 	}
-	return append(args, outputPath, "-y")
+	p.add(out, "-y")
+	return p, nil
 }
 
 func NormalizeAudioOptions(opt AudioEncodeOptions) AudioEncodeOptions {

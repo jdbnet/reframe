@@ -54,22 +54,28 @@ func (r Runner) ffmpeg() string {
 
 // Skip reports whether the file already matches what was asked for.
 func (r Runner) Skip(path, kind string, sections model.Sections) (bool, string) {
-	bin := encoder.ProbeBin(r.FFmpegPath)
 	switch {
 	case kind == model.KindImage && sections.Image.SkipMatching:
 		skip, detail, err := image.Skip(path, sections.Image)
 		return err == nil && skip, detail
 	case kind == model.KindAudio && sections.Audio.SkipMatching:
-		codec, bps := encoder.ProbeAudioBitrate(bin, path)
-		return encoder.ShouldSkipAudio(codec, bps, sections.Audio.Codec, sections.Audio.Bitrate)
+		m, err := encoder.Probe(encoder.ProbeBin(r.FFmpegPath), path)
+		track, ok := m.First("audio")
+		if err != nil || !ok || audioChanges(sections.Audio, m) {
+			return false, ""
+		}
+		return encoder.ShouldSkipAudio(track.Codec, track.BitRate, sections.Audio.Codec, sections.Audio.Bitrate)
 	case kind == model.KindVideo && sections.Video.SkipMatching:
-		codec, height, _, _ := encoder.ProbeVideo(bin, path)
-		return encoder.ShouldSkipVideo(codec, height, sections.Video.Resolution, sections.Video.VideoCodec)
+		m, err := encoder.Probe(encoder.ProbeBin(r.FFmpegPath), path)
+		picture, ok := m.Video()
+		if err != nil || !ok || videoChanges(sections.Video, m) {
+			return false, ""
+		}
+		return encoder.ShouldSkipVideo(picture, sections.Video.Resolution, sections.Video.VideoCodec)
 	}
 	return false, ""
 }
 
-// Run converts job.SourcePath. It fills in job.OriginalSize and job.Command as it goes.
 func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress func(float64)) (Result, error) {
 	sections, err := job.Sections()
 	if err != nil {
@@ -120,21 +126,7 @@ func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress
 	}
 	tempOut := filepath.Join(work, "out"+ext)
 
-	var note string
-	switch job.Kind {
-	case model.KindImage:
-		note, err = image.Apply(tempIn, tempOut, sections.Image)
-	case model.KindAudio:
-		a := sections.Audio
-		err = r.encode(ctx, job, tempIn, encoder.BuildAudioArgs(tempIn, tempOut, encoder.AudioEncodeOptions{
-			Codec: a.Codec, Bitrate: a.Bitrate, Container: a.Container, CustomFlags: a.CustomFlags, Threads: limits.Cores,
-		}), limits.Cores, progress)
-	case model.KindVideo:
-		_, _, w, h := encoder.ProbeVideo(encoder.ProbeBin(r.FFmpegPath), tempIn)
-		err = r.encode(ctx, job, tempIn, encoder.BuildVideoArgs(tempIn, tempOut, VideoOptions(sections.Video, w, h, limits.Cores)), limits.Cores, progress)
-	default:
-		err = errors.New("unsupported file")
-	}
+	note, err := r.transcode(ctx, job, sections, tempIn, tempOut, limits, progress)
 	if err != nil {
 		return Result{}, err
 	}
@@ -147,16 +139,6 @@ func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress
 		(job.Kind == model.KindAudio && sections.Audio.KeepOriginalIfLarger)
 	if keepLarger && out.Size() >= info.Size() {
 		return Result{Skipped: true, Detail: "Encoded file is not smaller, original kept", OutputSize: out.Size()}, nil
-	}
-	if job.Kind != model.KindImage {
-		bin := encoder.ProbeBin(r.FFmpegPath)
-		if err := encoder.Validate(bin, tempOut); err != nil {
-			return Result{}, fmt.Errorf("output failed validation: %w", err)
-		}
-		in, got := encoder.ProbeDuration(bin, tempIn), encoder.ProbeDuration(bin, tempOut)
-		if in > 0 && math.Abs(in-got) > 5 {
-			return Result{}, fmt.Errorf("output is %.1fs long but the source is %.1fs", got, in)
-		}
 	}
 	if job.OutputMode == model.ModeOverwrite {
 		now, err := os.Stat(source)
@@ -171,18 +153,69 @@ func (r Runner) Run(ctx context.Context, job *store.Job, limits Limits, progress
 	return Result{ResultPath: final, OutputSize: out.Size(), Detail: note}, nil
 }
 
-// VideoOptions maps a saved section to the ffmpeg argument builder.
-func VideoOptions(v model.VideoSection, width, height, threads int) encoder.VideoEncodeOptions {
-	return encoder.VideoEncodeOptions{
-		TargetResolution: v.Resolution, VideoCodec: v.VideoCodec, AudioCodec: v.AudioCodec,
-		CRF: v.CRF, Preset: v.Preset, Tune: v.Tune, Profile: v.Profile,
-		Container: v.Container, CustomFlags: v.CustomFlags, KeepExtraStreams: v.KeepExtraStreams,
-		OriginalWidth: width, OriginalHeight: height, Threads: threads,
+// transcode writes the converted copy of in to out and checks it. The note says what was lost.
+func (r Runner) transcode(ctx context.Context, job *store.Job, sections model.Sections, in, out string, limits Limits, progress func(float64)) (string, error) {
+	if job.Kind == model.KindImage {
+		return image.Apply(in, out, sections.Image)
 	}
+	bin := encoder.ProbeBin(r.FFmpegPath)
+	media, err := encoder.Probe(bin, in)
+	if err != nil {
+		return "", err
+	}
+	var plan encoder.Plan
+	var cut encoder.Trim
+	switch job.Kind {
+	case model.KindAudio:
+		opt := encoder.NormalizeAudioOptions(AudioOptions(sections.Audio, limits.Cores))
+		cut = opt.Trim
+		if cover, ok := media.Cover(); ok && (opt.Container == "ogg" || opt.Container == "opus") {
+			meta := filepath.Join(filepath.Dir(out), "cover.txt")
+			carried, err := encoder.OggCover(ctx, r.ffmpeg(), in, cover, meta)
+			if err != nil {
+				return "", err
+			}
+			if carried {
+				opt.Metadata = meta
+			}
+		}
+		plan, err = encoder.Audio(in, out, media, opt)
+		if _, ok := media.Cover(); ok && opt.Metadata == "" && !encoder.CoverContainer(opt.Container) {
+			plan.Notes = append(plan.Notes, "Cover art cannot be kept in this format")
+		}
+	case model.KindVideo:
+		opt := VideoOptions(sections.Video, limits.Cores)
+		cut = opt.Trim
+		if sections.Video.CropBars && opt.Codec != "copy" {
+			if opt.Crop, err = encoder.DetectCrop(ctx, r.ffmpeg(), in, media); err != nil {
+				return "", err
+			}
+		}
+		plan, err = encoder.Video(in, out, media, opt)
+	default:
+		err = errors.New("unsupported file")
+	}
+	if err != nil {
+		return "", err
+	}
+	want, err := expectedLength(cut, media.Duration)
+	if err != nil {
+		return "", err
+	}
+	if err := r.encode(ctx, job, plan.Args, want, limits.Cores, progress); err != nil {
+		return "", err
+	}
+	got, err := encoder.Probe(bin, out)
+	if err != nil {
+		return "", fmt.Errorf("output failed validation: %w", err)
+	}
+	if want > 0 && math.Abs(want-got.Duration) > 5 {
+		return "", fmt.Errorf("output is %.1fs long but %.1fs was expected", got.Duration, want)
+	}
+	return plan.Note(), nil
 }
 
-func (r Runner) encode(ctx context.Context, job *store.Job, input string, args []string, cores int, progress func(float64)) error {
-	duration := encoder.ProbeDuration(encoder.ProbeBin(r.FFmpegPath), input)
+func (r Runner) encode(ctx context.Context, job *store.Job, args []string, duration float64, cores int, progress func(float64)) error {
 	cmd := exec.CommandContext(ctx, r.ffmpeg(), args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// Ask the whole group to stop, then kill it if it will not.

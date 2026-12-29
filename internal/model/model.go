@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -38,6 +39,8 @@ type ImageSection struct {
 	PreserveAspect bool   `json:"preserveAspect"`
 	Quality        int    `json:"quality"`
 	SkipMatching   bool   `json:"skipMatching"`
+	// RemoveLocation drops where a photo was taken and keeps the rest of its details.
+	RemoveLocation bool `json:"removeLocation"`
 }
 
 // AudioSection is the audio part.
@@ -48,24 +51,37 @@ type AudioSection struct {
 	Container            string `json:"container"`
 	SkipMatching         bool   `json:"skipMatching"`
 	KeepOriginalIfLarger bool   `json:"keepOriginalIfLarger"`
-	CustomFlags          string `json:"customFlags"`
+	Loudness             bool   `json:"loudness"` // even out to -16 LUFS
+	Channels             int    `json:"channels"` // 0 keeps them
+	TrimStart            string `json:"trimStart"`
+	TrimEnd              string `json:"trimEnd"`
 }
 
 // VideoSection is the video part.
 type VideoSection struct {
 	Enabled              bool   `json:"enabled"`
 	VideoCodec           string `json:"videoCodec"`
+	Hardware             string `json:"hardware"` // "", "auto", "nvenc", "qsv" or "vaapi"
 	AudioCodec           string `json:"audioCodec"`
 	Resolution           string `json:"resolution"`
 	CRF                  string `json:"crf"`
+	TargetQuality        int    `json:"targetQuality"` // a VMAF score; 0 uses CRF
 	Preset               string `json:"preset"`
 	Tune                 string `json:"tune"`
 	Profile              string `json:"profile"`
 	Container            string `json:"container"`
 	KeepExtraStreams     bool   `json:"keepExtraStreams"`
+	AudioLanguages       string `json:"audioLanguages"`    // "eng,jpn"; empty keeps all
+	SubtitleLanguages    string `json:"subtitleLanguages"` // "none" drops them
+	HDR                  string `json:"hdr"`               // "" keeps it, "sdr" tone-maps
+	Deinterlace          bool   `json:"deinterlace"`
+	CropBars             bool   `json:"cropBars"`
+	FPS                  int    `json:"fps"` // a ceiling; 0 keeps it
+	Loudness             bool   `json:"loudness"`
+	TrimStart            string `json:"trimStart"`
+	TrimEnd              string `json:"trimEnd"`
 	SkipMatching         bool   `json:"skipMatching"`
 	KeepOriginalIfLarger bool   `json:"keepOriginalIfLarger"`
-	CustomFlags          string `json:"customFlags"`
 }
 
 // Sections is the whole settings form.
@@ -94,7 +110,34 @@ var (
 	bitratePattern    = regexp.MustCompile(`^\d{1,7}[km]?$`)
 	resolutionPattern = regexp.MustCompile(`^\d{3,4}p?$`)
 	wordPattern       = regexp.MustCompile(`^[a-z0-9_.-]{0,32}$`)
+	languagePattern   = regexp.MustCompile(`^([a-z]{2,3}(,[a-z]{2,3}){0,19})?$`)
+	timePattern       = regexp.MustCompile(`^((\d{1,3}:)?[0-5]?\d:[0-5]?\d|\d{1,6})(\.\d{1,3})?$`)
 )
+
+// Seconds reads "90", "1:30" or "0:01:30"; an empty or unreadable time is 0.
+func Seconds(t string) float64 {
+	total := 0.0
+	for _, part := range strings.Split(t, ":") {
+		n, err := strconv.ParseFloat(part, 64)
+		if err != nil {
+			return 0
+		}
+		total = total*60 + n
+	}
+	return total
+}
+
+func checkTrim(start, end string) error {
+	for _, t := range []string{start, end} {
+		if t != "" && !timePattern.MatchString(t) {
+			return fmt.Errorf("time %q should look like 1:30", t)
+		}
+	}
+	if end != "" && Seconds(end) <= Seconds(start) {
+		return errors.New("the end time must be after the start time")
+	}
+	return nil
+}
 
 // Validate rejects values ffmpeg or the image encoder should never be handed.
 func (s Sections) Validate() error {
@@ -108,7 +151,7 @@ func (s Sections) Validate() error {
 		return nil
 	}
 	if i := s.Image; i.Enabled {
-		if err := oneOf("image format", i.Format, "", "jpeg", "png", "webp", "gif", "bmp", "ico"); err != nil {
+		if err := oneOf("image format", i.Format, "", "jpeg", "png", "webp", "avif", "gif", "bmp", "ico"); err != nil {
 			return err
 		}
 		if err := oneOf("fit mode", i.FitMode, "", "fit", "exact"); err != nil {
@@ -131,7 +174,13 @@ func (s Sections) Validate() error {
 		if a.Bitrate != "" && !bitratePattern.MatchString(a.Bitrate) {
 			return fmt.Errorf("bitrate %q should look like 192k", a.Bitrate)
 		}
-		if err := checkFlags(a.CustomFlags); err != nil {
+		if a.Channels != 0 && a.Channels != 1 && a.Channels != 2 {
+			return errors.New("channels must be mono or stereo")
+		}
+		if a.Codec == "copy" && (a.Loudness || a.Channels != 0) {
+			return errors.New("loudness and channels need a codec other than copy")
+		}
+		if err := checkTrim(a.TrimStart, a.TrimEnd); err != nil {
 			return err
 		}
 	}
@@ -156,22 +205,28 @@ func (s Sections) Validate() error {
 				return fmt.Errorf("unexpected value %q", value)
 			}
 		}
-		if err := checkFlags(v.CustomFlags); err != nil {
+		if err := oneOf("hardware", v.Hardware, "", "auto", "nvenc", "qsv", "vaapi"); err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-// checkFlags keeps custom ffmpeg flags from naming other inputs or outputs. It is a guard rail
-// for a signed-in admin, not a sandbox.
-func checkFlags(flags string) error {
-	if len(flags) > 1000 {
-		return errors.New("custom flags are too long")
-	}
-	for _, f := range strings.Fields(strings.NewReplacer(`"`, "", `'`, "").Replace(flags)) {
-		if f == "-i" || strings.HasPrefix(f, "/") || strings.Contains(f, "..") || strings.Contains(f, "://") {
-			return fmt.Errorf("custom flags cannot contain %q", f)
+		if err := oneOf("HDR choice", v.HDR, "", "sdr"); err != nil {
+			return err
+		}
+		if v.TargetQuality != 0 && (v.TargetQuality < 80 || v.TargetQuality > 99) {
+			return errors.New("target quality must be between 80 and 99")
+		}
+		if v.FPS < 0 || v.FPS > 240 {
+			return errors.New("frame rate must be between 0 and 240")
+		}
+		if v.VideoCodec == "copy" && (v.Deinterlace || v.CropBars || v.FPS > 0 || v.HDR != "" || v.TargetQuality > 0) {
+			return errors.New("picture changes need a video codec other than copy")
+		}
+		for _, l := range []string{v.AudioLanguages, v.SubtitleLanguages} {
+			if l != "none" && !languagePattern.MatchString(l) {
+				return fmt.Errorf("languages %q should look like eng,jpn", l)
+			}
+		}
+		if err := checkTrim(v.TrimStart, v.TrimEnd); err != nil {
+			return err
 		}
 	}
 	return nil
