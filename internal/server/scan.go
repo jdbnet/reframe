@@ -34,6 +34,8 @@ type scanReport struct {
 	Estimate    int64       `json:"estimate"`
 	Truncated   bool        `json:"truncated"`
 	Groups      []scanGroup `json:"groups"`
+	// Samples is the largest file of each kind that would be converted, to try settings on.
+	Samples map[string]string `json:"samples"`
 }
 
 // scanFolderContents says what is in a folder and what converting it might save.
@@ -69,7 +71,7 @@ func (s *Server) scanFolderContents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) scan(ctx context.Context, root string, profile model.Sections) (scanReport, error) {
 	type found struct{ path, kind string }
 	var list []found
-	report := scanReport{Groups: []scanGroup{}}
+	report := scanReport{Groups: []scanGroup{}, Samples: map[string]string{}}
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -109,6 +111,7 @@ func (s *Server) scan(ctx context.Context, root string, profile model.Sections) 
 		mu     sync.Mutex
 		wg     sync.WaitGroup
 		groups = map[scanGroup]*scanGroup{}
+		sizes  = map[string]int64{}
 		next   = make(chan found)
 	)
 	for range 4 {
@@ -128,6 +131,9 @@ func (s *Server) scan(ctx context.Context, root string, profile model.Sections) 
 					report.Convert++
 					report.ConvertSize += a.Size
 					report.Estimate += a.Estimate
+					if a.Size > sizes[f.kind] {
+						sizes[f.kind], report.Samples[f.kind] = a.Size, f.path
+					}
 				}
 				if err == nil {
 					key := scanGroup{Kind: f.kind, Label: a.Group}

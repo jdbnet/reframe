@@ -210,6 +210,8 @@ type FolderInput struct {
 	OutputDir        string         `json:"outputDir"`
 	ConfirmOverwrite bool           `json:"confirmOverwrite"`
 	Profile          model.Sections `json:"profile"`
+	// NewOnly leaves what is already in the folder alone. It only applies when creating one.
+	NewOnly bool `json:"newOnly"`
 }
 
 // SaveFolder creates a watch folder when id is zero and otherwise updates it.

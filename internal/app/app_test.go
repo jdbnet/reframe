@@ -262,6 +262,37 @@ func TestWatchFolderUpdates(t *testing.T) {
 	}
 }
 
+func TestWatchFolderNewOnly(t *testing.T) {
+	c := start(t)
+	dir := filepath.Join(c.media, "library")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	age := func(path string) {
+		old := time.Now().Add(-time.Hour)
+		if err := os.Chtimes(path, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+	age(c.picture("library/already.png", 10, 10, color.Black))
+	var folder struct {
+		ID int64 `json:"id"`
+	}
+	c.must("POST", "/folders", map[string]any{
+		"path": dir, "enabled": true, "outputMode": "directory", "outputDir": filepath.Join(c.media, "out"),
+		"profile": imageProfile("jpeg", 0), "newOnly": true,
+	}, &folder)
+	age(c.picture("library/later.png", 12, 12, color.White))
+	var scan struct{ Queued, Waiting int }
+	c.must("POST", fmt.Sprintf("/folders/%d/scan", folder.ID), nil, &scan)
+	if scan.Queued != 1 {
+		t.Fatalf("only the later file should be queued: %+v", scan)
+	}
+	if done := c.finished(1)[0]; filepath.Base(done.SourcePath) != "later.png" {
+		t.Fatalf("%+v", done)
+	}
+}
+
 func TestUploadAndDownload(t *testing.T) {
 	c := start(t)
 	upload := func(name string, size int) *httptest.ResponseRecorder {

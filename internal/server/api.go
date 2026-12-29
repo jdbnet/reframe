@@ -387,6 +387,14 @@ func (s *Server) saveFolder(w http.ResponseWriter, r *http.Request) {
 		fail(w, r, err)
 		return
 	}
+	if in.NewOnly && r.Method == http.MethodPost {
+		if err := s.d.Watcher.Baseline(folder); err != nil {
+			// Better no folder than one that converts what it was told to leave.
+			_ = s.d.Store.DeleteFolder(folder.ID)
+			serverError(w, r, err)
+			return
+		}
+	}
 	s.d.Watcher.Reload()
 	writeJSON(w, http.StatusOK, folder)
 }

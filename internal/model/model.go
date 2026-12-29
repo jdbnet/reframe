@@ -151,7 +151,7 @@ func (s Sections) Validate() error {
 		return nil
 	}
 	if i := s.Image; i.Enabled {
-		if err := oneOf("image format", i.Format, "", "jpeg", "png", "webp", "avif", "gif", "bmp", "ico"); err != nil {
+		if err := oneOf("image format", i.Format, "", "jpeg", "png", "webp", "avif", "heic", "gif", "bmp", "ico"); err != nil {
 			return err
 		}
 		if err := oneOf("fit mode", i.FitMode, "", "fit", "exact"); err != nil {

@@ -283,6 +283,22 @@ func (m *Manager) ingest(path string, info fs.FileInfo, force bool) bool {
 	return true
 }
 
+// Baseline remembers what a new folder already holds, so only later arrivals are converted.
+func (m *Manager) Baseline(folder store.Folder) error {
+	found := map[string]fs.FileInfo{}
+	m.walk(folder.Path, func(path string, info fs.FileInfo) { found[path] = info })
+	// Held throughout, so nothing here is queued while it is being remembered.
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for path, info := range found {
+		if err := m.Jobs.Store.MarkSeen(folder.ID, path, info.Size(), info.ModTime().UnixNano()); err != nil {
+			return err
+		}
+		delete(m.candidates, path)
+	}
+	return nil
+}
+
 // Scan looks through one folder now. Files still being written are queued once they settle.
 // With force, everything is converted again, including what was done before.
 func (m *Manager) Scan(id int64, force bool) (queued, waiting int, err error) {
