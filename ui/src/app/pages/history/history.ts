@@ -19,7 +19,7 @@ import { JobRow } from '../../shared/job-row';
   selector: 'app-history',
   imports: [Confirm, EmptyState, JobRow, NgIcon, HlmButtonImports, HlmInputImports, HlmNativeSelectImports, HlmSkeletonImports],
   providers: [provideIcons({ lucideDownload, lucideHistory, lucideRotateCcw, lucideTrash2 })],
-  host: { class: 'flex flex-col gap-4' },
+  host: { class: 'mx-auto flex w-full max-w-5xl flex-col gap-4' },
   templateUrl: './history.html',
 })
 export class History {

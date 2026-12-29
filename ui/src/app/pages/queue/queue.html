@@ -3,79 +3,122 @@
 }
 
 @if (state(); as s) {
-  <section class="flex flex-wrap items-end gap-3" aria-label="Queue controls">
-    <p class="min-w-0 flex-1 basis-48 self-center text-sm font-medium" role="status">{{ statusText() }}</p>
-    <form class="flex flex-wrap items-end gap-2" (submit)="$event.preventDefault(); saveWindow()">
-      <label class="text-muted-foreground grid gap-1 text-xs">
-        Run from
-        <input hlmInput type="time" [value]="start()" (input)="start.set(value($event))" />
-      </label>
-      <label class="text-muted-foreground grid gap-1 text-xs">
-        Until
-        <input hlmInput type="time" [value]="end()" (input)="end.set(value($event))" />
-      </label>
-      @if (windowChanged()) {
-        <button hlmBtn variant="outline" type="submit" [disabled]="saving()">Save schedule</button>
-      }
-    </form>
-    <button hlmBtn variant="outline" type="button" [disabled]="saving()" (click)="togglePause()">
-      <ng-icon [name]="s.queue.paused ? 'lucidePlay' : 'lucidePause'" aria-hidden="true" />
-      {{ s.queue.paused ? 'Resume' : 'Pause' }}
-    </button>
-    @if (s.pending) {
-      <button hlmBtn variant="ghost" type="button" (click)="clearing.set(true)">Clear waiting</button>
-    }
+  <section class="flex flex-wrap items-center gap-3" aria-label="Queue controls">
+    <div class="min-w-0 flex-1 basis-40" role="status">
+      <h2 class="text-lg font-semibold">{{ headline() }}</h2>
+      <p class="text-muted-foreground text-sm">{{ subline() }}</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <hlm-popover>
+        <button hlmPopoverTrigger hlmBtn variant="outline" type="button">
+          <ng-icon name="lucideClock" aria-hidden="true" />{{ s.queue.windowStart ? s.queue.windowStart + ' to ' + s.queue.windowEnd : 'Any time' }}
+        </button>
+        <hlm-popover-content class="w-72" *hlmPopoverPortal="let ctx">
+          <form class="flex flex-col gap-3" (submit)="$event.preventDefault(); saveWindow()">
+            <p class="text-sm font-medium">When new jobs may start</p>
+            <div class="grid grid-cols-2 gap-2">
+              <label class="text-muted-foreground grid gap-1 text-xs">
+                From
+                <input hlmInput type="time" [value]="start()" (input)="start.set(value($event))" />
+              </label>
+              <label class="text-muted-foreground grid gap-1 text-xs">
+                Until
+                <input hlmInput type="time" [value]="end()" (input)="end.set(value($event))" />
+              </label>
+            </div>
+            <p class="text-muted-foreground text-xs">Leave both empty to run at any time. A job already running carries on.</p>
+            <div class="flex justify-end gap-2">
+              @if (start() || end()) {
+                <button hlmBtn variant="ghost" size="sm" type="button" (click)="start.set(''); end.set('')">Clear</button>
+              }
+              <button hlmBtn size="sm" type="submit" [disabled]="!windowChanged() || saving()">{{ saving() ? 'Saving…' : 'Save' }}</button>
+            </div>
+          </form>
+        </hlm-popover-content>
+      </hlm-popover>
+      <button hlmBtn [variant]="s.queue.paused ? 'default' : 'outline'" type="button" [disabled]="saving()" (click)="togglePause()">
+        <ng-icon [name]="s.queue.paused ? 'lucidePlay' : 'lucidePause'" aria-hidden="true" />
+        {{ s.queue.paused ? 'Resume' : 'Pause' }}
+      </button>
+      </div>
   </section>
 
-  @if (s.jobs.length) {
-    <div class="flex min-h-8 flex-wrap items-center gap-2 px-3">
-      <label class="flex items-center gap-2 text-sm">
-        <hlm-checkbox [checked]="allSelected()" (checkedChange)="selectAll($event)" />
-        {{ selected().length ? selected().length + ' selected' : 'Select all' }}
-      </label>
-      @if (selected().length) {
-        <button hlmBtn variant="outline" size="sm" type="button" class="ms-auto" (click)="bulk('bump')">Move to front</button>
-        <button hlmBtn variant="outline" size="sm" type="button" (click)="bulk('cancel')">Cancel jobs</button>
-      }
-    </div>
-    <ul class="flex flex-col gap-2" aria-label="Queued jobs">
-      @for (job of s.jobs; track job.id) {
-        <li class="flex items-start gap-3">
-          <hlm-checkbox class="mt-4" [aria-label]="'Select ' + name(job)" [checked]="selected().includes(job.id)" (checkedChange)="select(job.id, $event)" />
-          <app-job-row class="min-w-0 flex-1" [job]="job">
-            @if (job.status === 'pending') {
-              <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Move to the front" title="Move to the front" (click)="bump(job)"><ng-icon name="lucideArrowUpToLine" /></button>
-            }
-            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Cancel" title="Cancel" (click)="cancel(job)"><ng-icon name="lucideX" /></button>
-          </app-job-row>
+  @if (running().length) {
+    <section aria-labelledby="now-heading" class="flex flex-col gap-2">
+      <h3 id="now-heading" class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Converting now</h3>
+      <ul class="bg-card divide-y rounded-lg border">
+        @for (job of running(); track job.id) {
+          <li>
+            <app-job-row [job]="job" [large]="true">
+              <button hlmBtn variant="ghost" size="icon-sm" type="button" [attr.aria-label]="'Cancel ' + name(job)" title="Cancel" (click)="cancel(job)"><ng-icon name="lucideX" /></button>
+            </app-job-row>
+          </li>
+        }
+      </ul>
+    </section>
+  }
+
+  @if (waiting().length) {
+    <section aria-labelledby="next-heading" class="flex flex-col gap-2">
+      <div class="flex min-h-8 flex-wrap items-center gap-2">
+        <h3 id="next-heading" class="text-muted-foreground flex-1 text-xs font-semibold tracking-wide uppercase">Up next · {{ s.pending }}</h3>
+        @if (selected().length) {
+          <span class="text-sm">{{ selected().length }} selected</span>
+          <button hlmBtn variant="outline" size="sm" type="button" (click)="bulk('bump')">Move to front</button>
+          <button hlmBtn variant="outline" size="sm" type="button" (click)="bulk('cancel')">Remove</button>
+        } @else {
+          <button hlmBtn variant="ghost" size="sm" type="button" (click)="clearing.set(true)">Clear all</button>
+        }
+      </div>
+      <ul class="bg-card divide-y rounded-lg border">
+        <li class="text-muted-foreground flex items-center gap-3 px-3 py-2 text-xs">
+          <hlm-checkbox aria-label="Select all waiting jobs" [checked]="allSelected()" (checkedChange)="selectAll($event)" />
+          Select all
         </li>
+        @for (job of waiting(); track job.id; let first = $first) {
+          <li [class.bg-muted]="selected().includes(job.id)">
+            <app-job-row [job]="job">
+              <hlm-checkbox select [aria-label]="'Select ' + name(job)" [checked]="selected().includes(job.id)" (checkedChange)="select(job.id, $event)" />
+              @if (!first) {
+                <button hlmBtn variant="ghost" size="icon-sm" type="button" [attr.aria-label]="'Move ' + name(job) + ' to the front'" title="Move to the front" (click)="bump(job)"><ng-icon name="lucideArrowUpToLine" /></button>
+              }
+              <button hlmBtn variant="ghost" size="icon-sm" type="button" [attr.aria-label]="'Remove ' + name(job)" title="Remove from the queue" (click)="cancel(job)"><ng-icon name="lucideX" /></button>
+            </app-job-row>
+          </li>
+        }
+      </ul>
+      @if (s.pending > waiting().length) {
+        <p class="text-muted-foreground text-xs">Showing the first {{ waiting().length }} of {{ s.pending }}.</p>
       }
-    </ul>
-    @if (s.pending + s.processing > s.jobs.length) {
-      <p class="text-muted-foreground text-xs">Showing the first {{ s.jobs.length }} jobs.</p>
-    }
-  } @else {
+    </section>
+  }
+
+  @if (!s.jobs.length) {
     <app-empty icon="lucideListVideo" title="Nothing queued" description="Choose files to convert, or add a watch folder.">
       <a hlmBtn routerLink="/convert">Convert files</a>
     </app-empty>
   }
 
   @if (recent().length) {
-    <section class="flex flex-col gap-2">
-      <div class="flex items-center justify-between">
-        <h2 class="text-sm font-semibold">Recently finished</h2>
+    <section aria-labelledby="recent-heading" class="flex flex-col gap-2">
+      <div class="flex min-h-8 items-center justify-between">
+        <h3 id="recent-heading" class="text-muted-foreground text-xs font-semibold tracking-wide uppercase">Recently finished</h3>
         <a hlmBtn variant="link" size="sm" routerLink="/history">All history</a>
       </div>
-      @for (job of recent(); track job.id) {
-        <app-job-row [job]="job">
-          <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Run again" title="Run again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
-        </app-job-row>
-      }
+      <ul class="bg-card divide-y rounded-lg border">
+        @for (job of recent(); track job.id) {
+          <li>
+            <app-job-row [job]="job">
+              <button hlmBtn variant="ghost" size="icon-sm" type="button" [attr.aria-label]="'Convert ' + name(job) + ' again'" title="Convert again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
+            </app-job-row>
+          </li>
+        }
+      </ul>
     </section>
   }
 } @else if (!error()) {
-  <hlm-skeleton class="h-10 w-full" />
-  <hlm-skeleton class="h-24 w-full" />
+  <hlm-skeleton class="h-14 w-full" />
+  <hlm-skeleton class="h-48 w-full" />
 }
 
 <app-confirm [(open)]="clearing" title="Clear waiting jobs?" description="Jobs that are already running carry on. Your files are not touched." action="Clear" (confirmed)="clear()" />

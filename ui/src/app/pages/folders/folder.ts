@@ -16,7 +16,7 @@ import { ProfileForm } from '../../shared/profile-form';
 @Component({
   selector: 'app-folder',
   imports: [Confirm, OutputFields, PathField, ProfileForm, RouterLink, HlmButtonImports, HlmSkeletonImports],
-  host: { class: 'flex max-w-2xl flex-col gap-4' },
+  host: { class: 'mx-auto flex w-full max-w-2xl flex-col gap-4' },
   template: `
     @if (loadError()) {
       <p class="text-danger text-sm" role="alert">{{ loadError() }}</p>

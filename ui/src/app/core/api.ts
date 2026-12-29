@@ -38,6 +38,9 @@ export class Api {
   getTest = (id: string) => this.get<t.TestConversion>(`/preview/test/${id}`);
   stopTest = (id: string) => this.delete(`/preview/test/${id}`);
   scanLibrary = (path: string, profile: t.Profile) => this.post<t.ScanReport>('/scan-library', { path, profile });
+  keys = () => this.get<t.ApiKey[]>('/api-keys');
+  createKey = (name: string, role: t.ApiKey['role']) => this.post<{ key: string }>('/api-keys', { name, role });
+  deleteKey = (id: string) => this.delete(`/api-keys/${id}`);
   preview = (kind: t.Kind, profile: t.Profile) => this.post<{ command: string }>('/preview', { kind, profile });
 
   history = (params: Record<string, string>) => this.get<t.HistoryPage>('/history', params);

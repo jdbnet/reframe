@@ -12,7 +12,7 @@
       @if (listing()?.path) {
         <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Up one folder" title="Up one folder" (click)="open(listing()?.parent ?? '')"><ng-icon name="lucideCornerLeftUp" /></button>
       }
-      <p class="min-w-0 flex-1 basis-40 truncate font-mono text-xs" [title]="listing()?.path ?? ''">{{ listing()?.path || 'Starting points' }}</p>
+      <p class="min-w-0 flex-1 basis-40 truncate text-xs" [class.font-mono]="listing()?.path" [title]="listing()?.path ?? ''">{{ listing()?.path || 'Starting points' }}</p>
       @if (listing()?.path) {
         <button hlmBtn variant="ghost" size="sm" type="button" title="See what is here and what converting it might save" (click)="scanning.set(true)">Scan folder</button>
       }
@@ -105,19 +105,23 @@
     <app-profile-form [(profile)]="profile" [kinds]="offered()" prefix="c" />
     <div class="bg-card flex flex-col gap-3 rounded-lg border p-4">
       <app-output-fields [(mode)]="mode" [(dir)]="dir" prefix="c" />
+    </div>
+    <div class="bg-card sticky bottom-0 z-10 flex flex-col gap-2 rounded-lg border p-3 shadow-lg">
       <div class="flex items-center justify-between gap-2">
         <p class="text-muted-foreground text-xs" role="status">{{ chosen().size }} selected</p>
         @if (chosen().size) {
-          <button hlmBtn variant="link" size="sm" type="button" (click)="clearChosen()">Clear selection</button>
+          <button hlmBtn variant="link" size="xs" type="button" (click)="clearChosen()">Clear selection</button>
         }
       </div>
       @if (chosen().size && nothingOn()) {
         <p class="text-warning text-sm">Turn on a type above to convert these files.</p>
       }
-      @if (testable()) {
-        <button hlmBtn variant="outline" type="button" (click)="testing.set(true)">Test encode one file</button>
-      }
-      <button hlmBtn type="button" [disabled]="!chosen().size || nothingOn() || busy()" (click)="convert()">{{ busy() ? 'Queuing…' : 'Convert' }}</button>
+      <div class="flex gap-2">
+        @if (testable()) {
+          <button hlmBtn variant="outline" type="button" title="Try these settings on one file" (click)="testing.set(true)">Test</button>
+        }
+        <button hlmBtn class="flex-1" type="button" [disabled]="!chosen().size || nothingOn() || busy()" (click)="convert()">{{ busy() ? 'Queuing…' : 'Convert' }}</button>
+      </div>
     </div>
   </div>
 </div>

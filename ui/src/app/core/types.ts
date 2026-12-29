@@ -103,6 +103,14 @@ export interface ScanReport {
   groups: { kind: Kind; label: string; files: number; size: number }[];
 }
 
+export interface ApiKey {
+  id: string;
+  name: string;
+  role: 'client' | 'worker';
+  created: number;
+  lastUsed: number;
+}
+
 export interface Preset {
   id: string;
   name: string;

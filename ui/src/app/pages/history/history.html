@@ -25,14 +25,14 @@
 
 @if (data(); as d) {
   @if (d.jobs.length) {
-    <ul class="flex flex-col gap-2">
+    <ul class="bg-card divide-y rounded-lg border">
       @for (job of d.jobs; track job.id) {
         <li>
           <app-job-row [job]="job">
             @if (!session.desktop() && job.resultPath) {
               <a hlmBtn variant="ghost" size="icon-sm" [href]="downloadUrl(job)" download aria-label="Download the result" title="Download the result"><ng-icon name="lucideDownload" /></a>
             }
-            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Run again" title="Run again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
+            <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Convert again" title="Convert again" (click)="requeue(job)"><ng-icon name="lucideRotateCcw" /></button>
             <button hlmBtn variant="ghost" size="icon-sm" type="button" aria-label="Remove from history" title="Remove from history" (click)="remove(job)"><ng-icon name="lucideTrash2" /></button>
           </app-job-row>
         </li>

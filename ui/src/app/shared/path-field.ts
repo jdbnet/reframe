@@ -21,7 +21,7 @@ import { Session } from '../core/session';
       <hlm-dialog-content *hlmDialogPortal class="sm:max-w-lg">
         <hlm-dialog-header>
           <h2 hlmDialogTitle>Choose a folder</h2>
-          <p hlmDialogDescription class="font-mono text-xs break-all">{{ listing()?.path || 'Starting points' }}</p>
+          <p hlmDialogDescription class="text-xs break-all" [class.font-mono]="listing()?.path">{{ listing()?.path || 'Starting points' }}</p>
         </hlm-dialog-header>
         @if (error()) {
           <p class="text-danger text-sm" role="alert">{{ error() }}</p>

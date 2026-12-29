@@ -28,3 +28,22 @@ export function change(job: { status: string; originalSize: number; outputSize: 
   const saved = job.originalSize - job.outputSize;
   return saved < 0 ? `${bytes(-saved)} larger` : `${bytes(saved)} saved`;
 }
+
+export const extension = (path: string) => (path.includes('.') ? path.split('.').pop()!.toUpperCase() : '');
+
+/** The name of the folder a file sits in. */
+export const folderName = (path: string) => path.split('/').filter(Boolean).slice(-2, -1)[0] ?? '';
+
+/** "MP4 → MKV", or just the type when it stays the same. */
+export function conversion(source: string, output: string): string {
+  const from = extension(source);
+  const to = extension(output);
+  return from === to || !to ? from : `${from} → ${to}`;
+}
+
+/** Percentage saved, as "−73%" or "+4%". Empty unless the job succeeded. */
+export function percentChange(job: { status: string; originalSize: number; outputSize: number }): string {
+  if (job.status !== 'success' || !job.originalSize) return '';
+  const percent = Math.round(((job.outputSize - job.originalSize) / job.originalSize) * 100);
+  return `${percent > 0 ? '+' : '−'}${Math.abs(percent)}%`;
+}

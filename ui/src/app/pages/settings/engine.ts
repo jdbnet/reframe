@@ -16,9 +16,7 @@ import { attempt } from '../../shared/attempt';
     <section hlmCard>
       <div hlmCardHeader>
         <h2 hlmCardTitle>Converting</h2>
-        @if (paths()) {
-          <p hlmCardDescription class="break-all">{{ paths() }}</p>
-        }
+        <p hlmCardDescription>How much this machine does at once.</p>
       </div>
       <form hlmCardContent class="grid gap-4" (submit)="$event.preventDefault(); save()">
         @if (error()) {
@@ -40,7 +38,7 @@ import { attempt } from '../../shared/attempt';
               <input hlmInput id="image-workers" type="number" [formField]="engine.imageWorkers" />
             </div>
           </div>
-          <p class="text-muted-foreground text-xs">Each type has its own lane, so a long video does not hold up your photos.</p>
+          <p class="text-muted-foreground text-xs">Each type has its own lane, so a long video does not hold up your photos. 0 leaves that type to other machines.</p>
         </fieldset>
         <div hlmField>
           <label hlmFieldLabel for="cores">CPU cores for encoding</label>
@@ -60,6 +58,9 @@ import { attempt } from '../../shared/attempt';
           <input hlmInput id="space" type="number" [formField]="engine.minFreeGb" />
           <p hlmFieldDescription>Jobs that would leave less than this fail instead of filling the disk.</p>
         </div>
+        @if (paths()) {
+          <p class="text-muted-foreground font-mono text-xs break-all">{{ paths() }}</p>
+        }
         <button hlmBtn type="submit" class="justify-self-end" [disabled]="!loaded() || saving() || engine().invalid()">{{ saving() ? 'Saving…' : 'Save' }}</button>
       </form>
     </section>
@@ -71,7 +72,7 @@ export class EngineCard {
   readonly model = signal({ workers: 1, audioWorkers: 2, imageWorkers: 2, cores: 0, minFreeGb: 1 });
   readonly engine = form(this.model, (path) => {
     for (const count of [path.workers, path.audioWorkers, path.imageWorkers]) {
-      min(count, 1);
+      min(count, 0);
       max(count, 16);
     }
     min(path.minFreeGb, 0);

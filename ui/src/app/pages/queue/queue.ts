@@ -1,10 +1,11 @@
 import { Component, DestroyRef, computed, inject, linkedSignal, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { NgIcon, provideIcons } from '@ng-icons/core';
-import { lucideArrowUpToLine, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX } from '@ng-icons/lucide';
+import { lucideArrowUpToLine, lucideClock, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX } from '@ng-icons/lucide';
 import { HlmButtonImports } from '@spartan-ng/helm/button';
 import { HlmCheckboxImports } from '@spartan-ng/helm/checkbox';
 import { HlmInputImports } from '@spartan-ng/helm/input';
+import { HlmPopoverImports } from '@spartan-ng/helm/popover';
 import { HlmSkeletonImports } from '@spartan-ng/helm/skeleton';
 import { Api, Job, QueueSettings, QueueState, errorMessage } from '../../core/api';
 import { baseName } from '../../core/format';
@@ -16,9 +17,9 @@ import { JobRow } from '../../shared/job-row';
 
 @Component({
   selector: 'app-queue',
-  imports: [Confirm, EmptyState, JobRow, NgIcon, RouterLink, HlmButtonImports, HlmCheckboxImports, HlmInputImports, HlmSkeletonImports],
-  providers: [provideIcons({ lucideArrowUpToLine, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX })],
-  host: { class: 'flex flex-col gap-6' },
+  imports: [Confirm, EmptyState, JobRow, NgIcon, RouterLink, HlmButtonImports, HlmCheckboxImports, HlmInputImports, HlmPopoverImports, HlmSkeletonImports],
+  providers: [provideIcons({ lucideArrowUpToLine, lucideClock, lucideListVideo, lucidePause, lucidePlay, lucideRotateCcw, lucideX })],
+  host: { class: 'mx-auto flex w-full max-w-5xl flex-col gap-6' },
   templateUrl: './queue.html',
 })
 export class Queue {
@@ -30,9 +31,11 @@ export class Queue {
   readonly clearing = signal(false);
   readonly saving = signal(false);
   private readonly picked = signal<ReadonlySet<number>>(new Set());
-  /** The ticked jobs that are still in the queue. */
-  readonly selected = computed(() => (this.state()?.jobs ?? []).filter((job) => this.picked().has(job.id)).map((job) => job.id));
-  readonly allSelected = computed(() => !!this.state()?.jobs.length && this.selected().length === this.state()!.jobs.length);
+  readonly running = computed(() => this.state()?.jobs.filter((job) => job.status === 'processing') ?? []);
+  readonly waiting = computed(() => this.state()?.jobs.filter((job) => job.status === 'pending') ?? []);
+  /** The ticked jobs that are still waiting. */
+  readonly selected = computed(() => this.waiting().filter((job) => this.picked().has(job.id)).map((job) => job.id));
+  readonly allSelected = computed(() => !!this.waiting().length && this.selected().length === this.waiting().length);
   private timer?: ReturnType<typeof setTimeout>;
   readonly start = linkedSignal(() => this.state()?.queue.windowStart ?? '');
   readonly end = linkedSignal(() => this.state()?.queue.windowEnd ?? '');
@@ -40,13 +43,19 @@ export class Queue {
     const queue = this.state()?.queue;
     return !!queue && (this.start() !== queue.windowStart || this.end() !== queue.windowEnd);
   });
-  readonly statusText = computed(() => {
+  readonly headline = computed(() => {
     const s = this.state();
     if (!s) return '';
-    const counts = `${s.processing} running, ${s.pending} waiting`;
-    if (s.reason === 'paused') return `Paused. ${counts}.`;
-    if (s.reason === 'outside_window') return `Waiting until ${s.queue.windowStart}. ${counts}.`;
-    return `${counts}.`;
+    if (s.reason === 'paused') return 'Paused';
+    if (s.reason === 'outside_window' && !s.processing) return `Waiting until ${s.queue.windowStart}`;
+    if (s.processing) return `Converting ${s.processing} ${s.processing === 1 ? 'file' : 'files'}`;
+    return s.pending ? 'Starting' : 'Idle';
+  });
+  readonly subline = computed(() => {
+    const s = this.state();
+    if (!s) return '';
+    const waiting = s.pending ? `${s.pending} waiting` : 'Nothing waiting';
+    return s.reason === 'paused' && s.processing ? `${s.processing} finishing, ${waiting.toLowerCase()}` : waiting;
   });
 
   constructor() {
@@ -69,7 +78,7 @@ export class Queue {
     try {
       const [state, history] = await Promise.all([this.api.queue(), this.api.history({ page: '1' })]);
       this.state.set(state);
-      this.recent.set(history.jobs.slice(0, 5));
+      this.recent.set(history.jobs.slice(0, 6));
       this.error.set('');
     } catch (err) {
       this.error.set(errorMessage(err, 'Could not load the queue'));
@@ -94,7 +103,7 @@ export class Queue {
   }
 
   selectAll(on: boolean): void {
-    this.picked.set(new Set(on ? this.state()!.jobs.map((job) => job.id) : []));
+    this.picked.set(new Set(on ? this.waiting().map((job) => job.id) : []));
   }
 
   async bulk(action: 'cancel' | 'bump'): Promise<void> {
