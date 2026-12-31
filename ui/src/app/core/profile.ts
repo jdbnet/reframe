@@ -12,7 +12,7 @@ export function defaultProfile(): Profile {
     audio: { enabled: false, codec: 'libmp3lame', bitrate: '320k', container: 'mp3', skipMatching: true, keepOriginalIfLarger: false, loudness: false, channels: 0, trimStart: '', trimEnd: '' },
     video: {
       enabled: false, videoCodec: 'libx265', audioCodec: 'copy', resolution: '', crf: '22', preset: 'medium', tune: '', profile: '',
-      container: 'mkv', keepExtraStreams: true, skipMatching: true, keepOriginalIfLarger: false,
+      container: 'mkv', keepExtraStreams: true, skipMatching: true, keepOriginalIfLarger: true,
       hardware: '', targetQuality: 0, audioLanguages: '', subtitleLanguages: '', hdr: '', deinterlace: false, cropBars: false, fps: 0,
       loudness: false, trimStart: '', trimEnd: '',
     },

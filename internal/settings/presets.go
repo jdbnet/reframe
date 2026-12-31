@@ -30,6 +30,12 @@ func videoPreset(codec, resolution, crf, speed, container, audio string) model.S
 	}}
 }
 
+// keepOriginalIfLarger leaves the original alone when converting would not save anything.
+func keepOriginalIfLarger(s model.Sections) model.Sections {
+	s.Video.KeepOriginalIfLarger = true
+	return s
+}
+
 func imagePreset(format string, size, quality int, removeLocation bool) model.Sections {
 	return model.Sections{Image: model.ImageSection{
 		Enabled: true, Format: format, Width: size, Height: size, FitMode: "fit", PreserveAspect: true,
@@ -48,7 +54,7 @@ func audioPreset(codec, container, bitrate string) model.Sections {
 func BuiltInPresets() []Preset {
 	list := []Preset{
 		{ID: "space", Name: "Save space", Description: "H.265 in MKV. Much smaller and looks the same to most people.",
-			Profile: videoPreset("libx265", "", "22", "medium", "mkv", "copy")},
+			Profile: keepOriginalIfLarger(videoPreset("libx265", "", "22", "medium", "mkv", "copy"))},
 		{ID: "archive", Name: "Best quality", Description: "H.265 at a higher quality. Slower, for films worth keeping.",
 			Profile: videoPreset("libx265", "", "20", "slow", "mkv", "copy")},
 		{ID: "web", Name: "Plays anywhere", Description: "H.264 MP4 up to 1080p, for browsers, TVs and old devices.",
