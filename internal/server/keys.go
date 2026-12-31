@@ -27,6 +27,7 @@ func bearer(r *http.Request) (string, bool) {
 // nothing that reads or changes settings.
 var clientRoutes = []string{
 	"GET /api/v1/jobs", "POST /api/v1/jobs", "GET /api/v1/history", "GET /api/v1/presets", "POST /api/v1/uploads",
+	"GET /api/v1/reports",
 }
 
 // requireAuth accepts a signed-in session, or a client API key on the routes meant for it.

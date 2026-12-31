@@ -9,6 +9,8 @@ import (
 
 	"github.com/jdbnet/reframe/internal/auth"
 	"github.com/jdbnet/reframe/internal/config"
+	"github.com/jdbnet/reframe/internal/settings"
+	"github.com/jdbnet/reframe/internal/store"
 	"github.com/jdbnet/reframe/internal/testdb"
 )
 
@@ -120,5 +122,38 @@ func TestRoutes(t *testing.T) {
 		if got := request(h, "GET", path, "", nil).Code; got != want {
 			t.Errorf("%s: got %d, want %d", path, got, want)
 		}
+	}
+}
+
+func TestClientKeyReadsReports(t *testing.T) {
+	db := testdb.Open(t, config.SQLite)
+	a, err := auth.New(db, "admin", "secret", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keys, err := settings.Open(db, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := New(Deps{DB: db, Auth: a, UI: ui, Settings: keys, Store: store.Store{DB: db}})
+	status := func(role, path string) int {
+		secret, err := keys.CreateKey(role, role)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("Authorization", "Bearer "+secret)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w.Code
+	}
+	if got := status(settings.RoleClient, "/api/v1/reports?days=0"); got != http.StatusOK {
+		t.Errorf("client key on reports: got %d", got)
+	}
+	if got := status(settings.RoleClient, "/api/v1/settings"); got != http.StatusForbidden {
+		t.Errorf("client key on settings: got %d", got)
+	}
+	if got := status(settings.RoleWorker, "/api/v1/reports"); got != http.StatusForbidden {
+		t.Errorf("worker key on reports: got %d", got)
 	}
 }

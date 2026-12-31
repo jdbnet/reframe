@@ -130,6 +130,8 @@ reframe queue   --server https://reframe.example.com --output /media/converted /
 reframe queue   --server https://reframe.example.com --output /media/converted --upload clip.mov
 ```
 
+A client key can also be used by other apps, such as a dashboard. It can read the queue (`GET /api/v1/jobs`), history, presets and the totals on the Reports page (`GET /api/v1/reports?days=N`, where `0` means all time), and can queue and upload files. It cannot read or change settings.
+
 Flags come before file names. Without `--upload`, files are paths on the server. `--preset` picks a preset by name or ID (see `reframe presets`) and can be repeated to combine types. Without it the suggested preset for each type applies.
 
 ## Configuration
